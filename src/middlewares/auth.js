@@ -10,7 +10,7 @@ const agentScope = require('../services/saas/agentScope');
 
 // Routes a company can still use when its trial/subscription has lapsed, so
 // it can pay, manage the team, or read and export its data.
-const ALWAYS_ALLOWED_PREFIXES = ['/api/auth', '/api/billing', '/api/org'];
+const ALWAYS_ALLOWED_PREFIXES = ['/api/auth', '/api/billing', '/api/org', '/api/support'];
 
 function isSuperAdmin(user) {
   return Boolean(user.isSuperAdmin || env.saas.superAdminEmails.includes(String(user.email || '').toLowerCase()));

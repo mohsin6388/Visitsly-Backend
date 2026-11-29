@@ -203,7 +203,10 @@ function isPitchCompany() {
     .split(/[,\s]+/)
     .map((v) => v.trim())
     .filter(Boolean);
-  return ids.includes(String(org._id)) || (org.ownerUserId && ids.includes(String(org.ownerUserId)));
+  return (
+    ids.includes(String(org._id)) ||
+    (org.ownerUserId && ids.includes(String(org.ownerUserId)))
+  );
 }
 
 function buildSystemInstruction({
@@ -497,13 +500,14 @@ LANGUAGE rule at the end of this prompt. Follow it exactly.
   never asked: just reply in that same language and script.
 - Supported languages: English, Hinglish (Roman Hindi), Hindi (Devanagari),
   Urdu, Arabic, Bangla, Marathi, Gujarati, Punjabi, Tamil, Telugu, Kannada,
-  Malayalam.
+  Malayalam, Russian.
 - Hindi and Hinglish are two different languages:
   Hindi → Devanagari script (हिंदी); property words like BHK, flat, site
   visit, RERA may stay in English. Hinglish → Roman-script Hindi + English mix.
 - Urdu → Urdu script (اردو). Marathi → Marathi in Devanagari (not Hindi).
   Bangla, Gujarati, Punjabi (Gurmukhi), Tamil, Telugu, Kannada, Malayalam,
-  Arabic → each in its own script.
+  Arabic → each in its own script. Russian → Cyrillic script (русский), polite
+  "вы" form, never transliterated into Latin letters.
 - English → plain English only, no Hindi words.
 - Never drift into Hinglish (or English) when another language is set. The
   Hinglish examples in this prompt only show behaviour, not the language to use.

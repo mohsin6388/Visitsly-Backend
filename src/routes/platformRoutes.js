@@ -25,6 +25,15 @@ router.patch('/admins/:id', validate(v.adminUpdateSchema), c.updateAdmin);
 router.get('/requests', c.listRequests);
 router.patch('/requests/:id', validate(v.requestUpdateSchema), c.updateRequest);
 router.get('/activity', c.activity);
+router.get('/audit', c.auditTrail);
+router.get('/tickets', c.listTickets);
+router.get('/tickets/:id', c.getTicket);
+router.post('/tickets/:id/reply', validate(v.ticketReplySchema), c.replyTicket);
+router.patch('/tickets/:id', validate(v.ticketUpdateSchema), c.updateTicket);
+router.get('/users', c.listUsers);
+router.get('/users/:id', c.getUserDetail);
+router.patch('/users/:id', validate(v.platformUserUpdateSchema), c.updateUser);
+router.post('/users/:id/password', validate(v.platformUserPasswordSchema), c.setUserPassword);
 router.get('/revenue', c.revenue);
 
 // Coupons + plan offers (audit-logged in the controller).

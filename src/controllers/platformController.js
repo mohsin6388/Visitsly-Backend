@@ -28,7 +28,7 @@ function mrrOf(org) {
 
 /** GET /api/platform/stats */
 const stats = asyncHandler(async (req, res) => {
-  const orgs = await Organization.find({}).select('plan status billingCycle priceOverride trialEndsAt createdAt usage').lean();
+  const orgs = await Organization.find({}).select('plan status billingCycle priceOverride trialEndsAt createdAt usage whatsapp.status whatsapp.connectedVia').lean();
   const now = Date.now();
   const byStatus = {};
   const byPlan = {};
@@ -41,10 +41,18 @@ const stats = asyncHandler(async (req, res) => {
     if (o.status === 'trialing' && o.trialEndsAt && new Date(o.trialEndsAt) - now < 3 * DAY && new Date(o.trialEndsAt) > now) trialsEndingSoon += 1;
   }
   const since = new Date(now - 30 * DAY);
-  const [signups30d, paid30d] = await Promise.all([
+  const [signups30d, paid30d, totalUsers, activeUsers, totalLeads, failed30d, openRequests, newUsers30d, openTickets] = await Promise.all([
     Organization.countDocuments({ createdAt: { $gte: since } }),
     Invoice.aggregate([{ $match: { status: 'paid', paidAt: { $gte: since } } }, { $group: { _id: null, total: { $sum: '$amount' } } }]),
+    User.countDocuments({ isSuperAdmin: { $ne: true } }),
+    User.countDocuments({ isSuperAdmin: { $ne: true }, isActive: true, lastLoginAt: { $gte: since } }),
+    Lead.estimatedDocumentCount(),
+    Invoice.countDocuments({ status: 'failed', createdAt: { $gte: since } }),
+    PlatformRequest.countDocuments({ status: 'open' }),
+    User.countDocuments({ isSuperAdmin: { $ne: true }, createdAt: { $gte: since } }),
+    require('../models/SupportTicket').countDocuments({ status: { $in: ['open', 'in_progress'] }, adminUnread: true }),
   ]);
+  const whatsappConnected = orgs.filter((o) => o.whatsapp?.status === 'connected' || o.whatsapp?.connectedVia === 'env').length;
   return new ApiResponse(200, {
     totalOrgs: orgs.length,
     byStatus,
@@ -54,6 +62,14 @@ const stats = asyncHandler(async (req, res) => {
     signups30d,
     collected30d: paid30d[0]?.total || 0,
     trialsEndingSoon,
+    totalUsers,
+    activeUsers30d: activeUsers,
+    newUsers30d,
+    totalLeads,
+    whatsappConnected,
+    failedPayments30d: failed30d,
+    openRequests,
+    openTickets,
   }).send(res);
 });
 
@@ -256,7 +272,7 @@ const paymentPdf = asyncHandler(async (req, res) => {
 
 const listPayments = asyncHandler(async (req, res) => {
   const filter = {};
-  if (['paid', 'failed', 'refunded'].includes(req.query.status)) filter.status = req.query.status;
+  if (['paid', 'failed', 'refunded', 'pending'].includes(req.query.status)) filter.status = req.query.status;
   const items = await Invoice.find(filter).sort({ createdAt: -1 }).limit(500).populate('orgId', 'name city').lean();
   const total = items.filter((i) => i.status === 'paid').reduce((a, i) => a + (i.amount || 0), 0);
   return new ApiResponse(200, {
@@ -423,7 +439,7 @@ const disableCoupon = asyncHandler(async (req, res) => {
 /** GET /api/platform/coupons/:id/redemptions */
 const couponRedemptions = asyncHandler(async (req, res) => {
   if (!OBJECT_ID.test(String(req.params.id))) throw ApiError.notFound('Coupon not found');
-  const items = await CouponRedemption.find({ couponId: req.params.id }).sort({ createdAt: -1 }).limit(200).lean();
+  const items = await CouponRedemption.find({ couponId: req.params.id }).sort({ createdAt: -1 }).limit(200).populate('orgId', 'name').lean();
   return new ApiResponse(200, { items }).send(res);
 });
 
@@ -460,5 +476,208 @@ const clearPlanOffer = asyncHandler(async (req, res) => {
   return new ApiResponse(200, { cleared: true }, 'Offer cleared').send(res);
 });
 
+
+/* ------------------------------------------------------------------ */
+/* Customer users (every login across all companies) + audit log       */
+/* ------------------------------------------------------------------ */
+const isStaff = (u) => Boolean(u && (u.isSuperAdmin || env.saas.superAdminEmails.includes(String(u.email).toLowerCase())));
+const escapeRx = (v) => new RegExp(String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+const userRow = (u, orgMap) => {
+  const org = u.orgId ? orgMap.get(String(u.orgId)) : null;
+  return {
+    id: String(u._id),
+    name: u.name,
+    email: u.email,
+    phone: u.phone || null,
+    orgRole: u.orgRole === 'manager' ? 'agent' : u.orgRole,
+    isActive: u.isActive !== false,
+    emailVerified: u.emailVerified !== false,
+    mustChangePassword: !!u.mustChangePassword,
+    lastLoginAt: u.lastLoginAt || null,
+    createdAt: u.createdAt,
+    org: org ? { id: String(org._id), name: org.name, plan: org.plan, status: org.status } : null,
+  };
+};
+
+/** GET /api/platform/users?search=&status=&role=&page=&limit= */
+const listUsers = asyncHandler(async (req, res) => {
+  const { search, status, role } = req.query;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 50));
+  const filter = { isSuperAdmin: { $ne: true } };
+  if (env.saas.superAdminEmails.length) filter.email = { $nin: env.saas.superAdminEmails };
+  if (status === 'active') filter.isActive = { $ne: false };
+  if (status === 'inactive') filter.isActive = false;
+  if (status === 'unverified') filter.emailVerified = false;
+  if (['owner', 'agent'].includes(role)) filter.orgRole = role === 'agent' ? { $in: ['agent', 'manager'] } : 'owner';
+  if (search) {
+    const rx = escapeRx(search);
+    const orgIds = (await Organization.find({ name: rx }).select('_id').limit(200).lean()).map((o) => o._id);
+    filter.$or = [{ name: rx }, { email: rx }, { phone: rx }, ...(orgIds.length ? [{ orgId: { $in: orgIds } }] : [])];
+  }
+  const [total, users] = await Promise.all([
+    User.countDocuments(filter),
+    User.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+  ]);
+  const orgs = await Organization.find({ _id: { $in: users.map((u) => u.orgId).filter(Boolean) } }).select('name plan status').lean();
+  const orgMap = new Map(orgs.map((o) => [String(o._id), o]));
+  return new ApiResponse(200, { items: users.map((u) => userRow(u, orgMap)), total, page, pages: Math.max(1, Math.ceil(total / limit)) }).send(res);
+});
+
+/** GET /api/platform/users/:id — one user, their company and recent activity. */
+const getUserDetail = asyncHandler(async (req, res) => {
+  if (!OBJECT_ID.test(String(req.params.id))) throw ApiError.notFound('User not found');
+  const user = await User.findById(req.params.id).lean();
+  if (!user || isStaff(user)) throw ApiError.notFound('User not found');
+  const org = user.orgId ? await Organization.findById(user.orgId).select('name plan status city billingEmail trialEndsAt currentPeriodEnd').lean() : null;
+  const [recent, invoices] = await Promise.all([
+    AuditLog.find({ userId: user._id }).sort({ createdAt: -1 }).limit(30).lean(),
+    org && String(org._id) && user.orgRole === 'owner' ? Invoice.find({ orgId: org._id }).sort({ createdAt: -1 }).limit(20).lean() : [],
+  ]);
+  return new ApiResponse(200, {
+    user: { ...userRow(user, new Map(org ? [[String(org._id), org]] : [])), permissions: user.permissions || null, role: user.role },
+    org: org ? { ...org, id: String(org._id) } : null,
+    recent,
+    invoices,
+  }).send(res);
+});
+
+/** PATCH /api/platform/users/:id { isActive?, name?, phone? } — block / unblock a login. Audited. */
+const updateUser = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.params.id);
+  if (!user || isStaff(user)) throw ApiError.notFound('User not found');
+  const b = req.body;
+  if (typeof b.isActive === 'boolean') {
+    user.isActive = b.isActive;
+    if (!b.isActive) {
+      user.refreshTokenHash = null;
+      user.tokenVersion = (user.tokenVersion || 0) + 1; // signs the user out everywhere
+    }
+  }
+  if (b.name) user.name = b.name;
+  if (b.phone !== undefined) user.phone = b.phone;
+  await user.save();
+  await AuditLog.create({ userId: req.admin.id, orgId: user.orgId || null, action: 'platform.user.update', entityType: 'User', entityId: user._id, meta: b, ip: req.ip });
+  const org = user.orgId ? await Organization.findById(user.orgId).select('name plan status').lean() : null;
+  return new ApiResponse(200, { user: userRow(user.toObject(), new Map(org ? [[String(org._id), org]] : [])) }, 'User updated').send(res);
+});
+
+/** POST /api/platform/users/:id/password { password } — set a temporary password; user must change it at next login. Audited. */
+const setUserPassword = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.params.id);
+  if (!user || isStaff(user)) throw ApiError.notFound('User not found');
+  user.setPassword(req.body.password);
+  user.mustChangePassword = true;
+  user.refreshTokenHash = null;
+  user.tokenVersion = (user.tokenVersion || 0) + 1;
+  await user.save();
+  await AuditLog.create({ userId: req.admin.id, orgId: user.orgId || null, action: 'platform.user.password', entityType: 'User', entityId: user._id, ip: req.ip });
+  return new ApiResponse(200, { ok: true }, 'Password set — the user must change it at next login').send(res);
+});
+
+/** GET /api/platform/audit?action=&search=&orgId=&page= — full audit trail across all companies. */
+const auditTrail = asyncHandler(async (req, res) => {
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 50));
+  const filter = {};
+  if (req.query.action) filter.action = { $regex: `^${String(req.query.action).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, $options: 'i' };
+  if (req.query.orgId && OBJECT_ID.test(String(req.query.orgId))) filter.orgId = req.query.orgId;
+  if (req.query.search) filter.action = { $regex: String(req.query.search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+  const [total, items] = await Promise.all([
+    AuditLog.countDocuments(filter),
+    AuditLog.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).populate('userId', 'name email').populate('orgId', 'name').lean(),
+  ]);
+  return new ApiResponse(200, { items, total, page, pages: Math.max(1, Math.ceil(total / limit)) }).send(res);
+});
+
+
+/* ------------------------------------------------------------------ */
+/* Support tickets (customer → Visitsly)                               */
+/* ------------------------------------------------------------------ */
+const SupportTicket = require('../models/SupportTicket');
+const support = require('./supportController');
+
+const ticketRow = (t) => ({
+  id: String(t._id), number: t.number, subject: t.subject, category: t.category, priority: t.priority, status: t.status,
+  adminUnread: !!t.adminUnread, lastReplyBy: t.lastReplyBy, lastMessageAt: t.lastMessageAt, createdAt: t.createdAt, resolvedAt: t.resolvedAt, rating: t.rating,
+  org: t.orgId && t.orgId._id ? { id: String(t.orgId._id), name: t.orgId.name, plan: t.orgId.plan, status: t.orgId.status } : null,
+  user: t.userId && t.userId._id ? { id: String(t.userId._id), name: t.userId.name, email: t.userId.email, phone: t.userId.phone } : null,
+  assignedTo: t.assignedTo && t.assignedTo._id ? { id: String(t.assignedTo._id), name: t.assignedTo.name } : null,
+});
+
+/** GET /api/platform/tickets?status=&priority=&search=&page= */
+const listTickets = asyncHandler(async (req, res) => {
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 30));
+  const filter = {};
+  if (req.query.status === 'active') filter.status = { $in: ['open', 'in_progress', 'waiting_customer'] };
+  else if (SupportTicket.STATUSES.includes(req.query.status)) filter.status = req.query.status;
+  if (SupportTicket.PRIORITIES.includes(req.query.priority)) filter.priority = req.query.priority;
+  if (req.query.orgId && OBJECT_ID.test(String(req.query.orgId))) filter.orgId = req.query.orgId;
+  if (req.query.search) {
+    const rx = escapeRx(req.query.search);
+    const orgIds = (await Organization.find({ name: rx }).select('_id').limit(100).lean()).map((o) => o._id);
+    filter.$or = [{ subject: rx }, { number: rx }, ...(orgIds.length ? [{ orgId: { $in: orgIds } }] : [])];
+  }
+  const [total, items, counts] = await Promise.all([
+    SupportTicket.countDocuments(filter),
+    SupportTicket.find(filter).select('-messages').sort({ adminUnread: -1, lastMessageAt: -1 }).skip((page - 1) * limit).limit(limit)
+      .populate('orgId', 'name plan status').populate('userId', 'name email phone').populate('assignedTo', 'name').lean(),
+    SupportTicket.aggregate([{ $group: { _id: '$status', n: { $sum: 1 } } }]),
+  ]);
+  const byStatus = Object.fromEntries(counts.map((c) => [c._id, c.n]));
+  return new ApiResponse(200, { items: items.map(ticketRow), total, page, pages: Math.max(1, Math.ceil(total / limit)), byStatus }).send(res);
+});
+
+/** GET /api/platform/tickets/:id — full thread incl. internal notes; marks it read. */
+const getTicket = asyncHandler(async (req, res) => {
+  if (!OBJECT_ID.test(String(req.params.id))) throw ApiError.notFound('Ticket not found');
+  const t = await SupportTicket.findById(req.params.id).populate('orgId', 'name plan status').populate('userId', 'name email phone').populate('assignedTo', 'name');
+  if (!t) throw ApiError.notFound('Ticket not found');
+  if (t.adminUnread) { t.adminUnread = false; await t.save(); }
+  const o = t.toObject();
+  return new ApiResponse(200, { ticket: { ...ticketRow(o), messages: (o.messages || []).map((m) => ({ id: String(m._id), authorType: m.authorType, authorName: m.authorName, body: m.body, internal: !!m.internal, createdAt: m.createdAt })) } }).send(res);
+});
+
+/** POST /api/platform/tickets/:id/reply { message, internal?, status? } */
+const replyTicket = asyncHandler(async (req, res) => {
+  const t = await SupportTicket.findById(req.params.id);
+  if (!t) throw ApiError.notFound('Ticket not found');
+  const { message, internal = false, status } = req.body;
+  t.messages.push({ authorType: 'admin', authorId: req.admin.id, authorName: req.admin.name, body: message, internal });
+  if (!internal) {
+    t.lastMessageAt = new Date();
+    t.lastReplyBy = 'admin';
+    t.customerUnread = true;
+    if (t.status === 'open' && !status) t.status = 'in_progress';
+  }
+  if (status && SupportTicket.STATUSES.includes(status)) {
+    t.status = status;
+    t.resolvedAt = ['resolved', 'closed'].includes(status) ? t.resolvedAt || new Date() : null;
+  }
+  if (!t.assignedTo) t.assignedTo = req.admin.id;
+  t.adminUnread = false;
+  await t.save();
+  if (!internal) await support.notifyCustomer(t);
+  await AuditLog.create({ userId: req.admin.id, orgId: t.orgId, action: internal ? 'platform.ticket.note' : 'platform.ticket.reply', entityType: 'SupportTicket', entityId: t._id, meta: { number: t.number, status: t.status }, ip: req.ip });
+  return new ApiResponse(200, { ok: true, status: t.status }, internal ? 'Note added' : 'Reply sent').send(res);
+});
+
+/** PATCH /api/platform/tickets/:id { status?, priority?, assignedTo? } */
+const updateTicket = asyncHandler(async (req, res) => {
+  const t = await SupportTicket.findById(req.params.id);
+  if (!t) throw ApiError.notFound('Ticket not found');
+  const b = req.body;
+  if (b.status) { t.status = b.status; t.resolvedAt = ['resolved', 'closed'].includes(b.status) ? t.resolvedAt || new Date() : null; if (['resolved', 'closed'].includes(b.status)) t.customerUnread = true; }
+  if (b.priority) t.priority = b.priority;
+  if (b.assignedTo !== undefined) t.assignedTo = b.assignedTo;
+  await t.save();
+  if (b.status === 'resolved') await support.notifyCustomer(t);
+  await AuditLog.create({ userId: req.admin.id, orgId: t.orgId, action: 'platform.ticket.update', entityType: 'SupportTicket', entityId: t._id, meta: { number: t.number, ...b }, ip: req.ip });
+  return new ApiResponse(200, { ok: true }, 'Ticket updated').send(res);
+});
+
 module.exports = {
+  listTickets, getTicket, replyTicket, updateTicket,
+  listUsers, getUserDetail, updateUser, setUserPassword, auditTrail,
   emailOverview, emailCredit, emailUnpause, listCoupons, createCoupon, updateCoupon, disableCoupon, couponRedemptions, listPlanOffers, setPlanOffer, clearPlanOffer, stats, listOrgs, getOrgDetail, updateOrg, recordPayment, supportSession, listPayments, paymentPdf, listAdmins, createAdmin, updateAdmin, listRequests, updateRequest, activity, revenue };

@@ -416,6 +416,38 @@ const offlinePaymentSchema = z.object({
   }),
 });
 
+const platformUserUpdateSchema = z.object({
+  params: z.object({ id: z.string().regex(/^[a-f\d]{24}$/i) }),
+  body: z.object({
+    isActive: z.boolean().optional(),
+    name: z.string().trim().min(2).max(100).optional(),
+    phone: z.string().trim().max(20).optional(),
+  }),
+});
+
+const platformUserPasswordSchema = z.object({
+  params: z.object({ id: z.string().regex(/^[a-f\d]{24}$/i) }),
+  body: z.object({ password: strongPassword }),
+});
+
+const ticketReplySchema = z.object({
+  params: z.object({ id: z.string().regex(/^[a-f\d]{24}$/i) }),
+  body: z.object({
+    message: z.string().trim().min(1).max(5000),
+    internal: z.boolean().optional(),
+    status: z.enum(["open", "in_progress", "waiting_customer", "resolved", "closed"]).optional(),
+  }),
+});
+
+const ticketUpdateSchema = z.object({
+  params: z.object({ id: z.string().regex(/^[a-f\d]{24}$/i) }),
+  body: z.object({
+    status: z.enum(["open", "in_progress", "waiting_customer", "resolved", "closed"]).optional(),
+    priority: z.enum(["low", "normal", "high", "urgent"]).optional(),
+    assignedTo: z.string().regex(/^[a-f\d]{24}$/i).nullable().optional(),
+  }),
+});
+
 const orgListSchema = z.object({
   query: z.object({
     status: z
@@ -427,6 +459,10 @@ const orgListSchema = z.object({
 });
 
 module.exports = {
+  ticketReplySchema,
+  ticketUpdateSchema,
+  platformUserUpdateSchema,
+  platformUserPasswordSchema,
   adminCreateSchema,
   adminUpdateSchema,
   requestUpdateSchema,

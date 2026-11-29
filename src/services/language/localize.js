@@ -20,7 +20,9 @@ const TZ_OFFSET_MIN = 330; // visit dates / times are India time
 /* Catalog                                                             */
 /* ------------------------------------------------------------------ */
 function fill(text, vars = {}) {
-  return String(text || "").replace(/\{(\w+)\}/g, (_, k) => (vars[k] == null ? "" : String(vars[k])));
+  return String(text || "").replace(/\{(\w+)\}/g, (_, k) =>
+    vars[k] == null ? "" : String(vars[k]),
+  );
 }
 
 /** Catalog text in `language` (any spelling: "hindi", "हिंदी", "hi"…); English when unknown. */
@@ -43,8 +45,13 @@ const PLACEHOLDER_NAMES = /^(whatsapp|lead|customer|test|unknown)$/i;
 
 /** " Ravi" or "" — first name only, never the "WhatsApp 98…" placeholder. */
 function nameVar(lead) {
-  const first = String(lead?.name || "").trim().split(/\s+/)[0] || "";
-  return first && !PLACEHOLDER_NAMES.test(first) && !/^\+?\d+$/.test(first) ? ` ${first}` : "";
+  const first =
+    String(lead?.name || "")
+      .trim()
+      .split(/\s+/)[0] || "";
+  return first && !PLACEHOLDER_NAMES.test(first) && !/^\+?\d+$/.test(first)
+    ? ` ${first}`
+    : "";
 }
 
 function projectParen(project) {
@@ -55,17 +62,25 @@ function projectParen(project) {
 /* ------------------------------------------------------------------ */
 /* Dates & times                                                       */
 /* ------------------------------------------------------------------ */
+// Russian reads times in 24-hour style (16:00); the other languages keep AM/PM.
+const use12h = (language) => languages.normalize(language) !== "Russian";
+
 function localeOf(language) {
   return languages.info(languages.normalize(language))?.locale || "en-IN";
 }
 
 function istDay(offsetDays = 0) {
-  return new Date(Date.now() + TZ_OFFSET_MIN * 60000 + offsetDays * 86400000).toISOString().slice(0, 10);
+  return new Date(Date.now() + TZ_OFFSET_MIN * 60000 + offsetDays * 86400000)
+    .toISOString()
+    .slice(0, 10);
 }
 
 function safeFormat(locale, options, date) {
   try {
-    return new Intl.DateTimeFormat(locale, { numberingSystem: "latn", ...options }).format(date);
+    return new Intl.DateTimeFormat(locale, {
+      numberingSystem: "latn",
+      ...options,
+    }).format(date);
   } catch {
     return new Intl.DateTimeFormat("en-IN", options).format(date);
   }
@@ -76,7 +91,16 @@ function timeLabel(hhmm, language) {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || "").trim());
   if (!m) return String(hhmm || "");
   const d = new Date(Date.UTC(2000, 0, 1, Number(m[1]), Number(m[2])));
-  const out = safeFormat(localeOf(language), { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC" }, d);
+  const out = safeFormat(
+    localeOf(language),
+    {
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: use12h(language),
+      timeZone: "UTC",
+    },
+    d,
+  );
   return out.replace(/\b(am|pm)\b/g, (x) => x.toUpperCase());
 }
 
@@ -84,7 +108,11 @@ function timeLabel(hhmm, language) {
 function fullDate(ymd, language) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(ymd || ""))) return String(ymd || "");
   const d = new Date(`${ymd}T00:00:00Z`);
-  return safeFormat(localeOf(language), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }, d);
+  return safeFormat(
+    localeOf(language),
+    { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" },
+    d,
+  );
 }
 
 const HINGLISH_REL = { 0: "aaj", 1: "kal", 2: "parso" };
@@ -96,7 +124,9 @@ function relativeDay(ymd, language) {
   if (offset == null) return null;
   if (lang === "Hinglish") return HINGLISH_REL[offset];
   try {
-    return new Intl.RelativeTimeFormat(localeOf(lang), { numeric: "auto" }).format(offset, "day");
+    return new Intl.RelativeTimeFormat(localeOf(lang), {
+      numeric: "auto",
+    }).format(offset, "day");
   } catch {
     return offset === 0 ? "today" : "tomorrow";
   }
@@ -119,17 +149,29 @@ function visitWhen(meeting, language) {
 
 /** Date → "27 Nov" in the language. Accepts a Date or "YYYY-MM-DD". */
 function shortDate(date, language, timeZone = "Asia/Kolkata") {
-  const d = date instanceof Date ? date : new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(date)) ? `${date}T12:00:00+05:30` : date);
+  const d =
+    date instanceof Date
+      ? date
+      : new Date(
+          /^\d{4}-\d{2}-\d{2}$/.test(String(date))
+            ? `${date}T12:00:00+05:30`
+            : date,
+        );
   if (Number.isNaN(d.getTime())) return String(date || "");
-  return safeFormat(localeOf(language), { day: "numeric", month: "short", timeZone }, d);
+  return safeFormat(
+    localeOf(language),
+    { day: "numeric", month: "short", timeZone },
+    d,
+  );
 }
 
 /** Time of a Date → "4:30 PM" in the language and time zone. */
 function clockTime(date, language, timeZone = "Asia/Kolkata") {
-  return safeFormat(localeOf(language), { hour: "numeric", minute: "2-digit", hour12: true, timeZone }, date).replace(
-    /\b(am|pm)\b/g,
-    (x) => x.toUpperCase(),
-  );
+  return safeFormat(
+    localeOf(language),
+    { hour: "numeric", minute: "2-digit", hour12: use12h(language), timeZone },
+    date,
+  ).replace(/\b(am|pm)\b/g, (x) => x.toUpperCase());
 }
 
 /* ------------------------------------------------------------------ */
@@ -148,7 +190,10 @@ function fallbackLanguage({ settings = null, region = "IN" } = {}) {
 
 /** Saved language of the chat (E5), else the fallback above. */
 function languageFor(conversation, { settings = null, region = "IN" } = {}) {
-  return languages.normalize(conversation?.language) || fallbackLanguage({ settings, region });
+  return (
+    languages.normalize(conversation?.language) ||
+    fallbackLanguage({ settings, region })
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -187,34 +232,45 @@ async function translateText(text, language, { apiKey = null } = {}) {
       maxModels: 2,
       groqFallback: false,
     });
-    const translated = String(out?.text || "").replace(/^["'`]+|["'`]+$/g, "").trim();
+    const translated = String(out?.text || "")
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim();
     if (!translated) return src;
-    if (translationCache.size >= CACHE_MAX) translationCache.delete(translationCache.keys().next().value);
+    if (translationCache.size >= CACHE_MAX)
+      translationCache.delete(translationCache.keys().next().value);
     translationCache.set(key, translated);
     return translated;
   } catch (err) {
-    logger.warn("[language] translation failed — sending the original text", { language: lang, error: err.message });
+    logger.warn("[language] translation failed — sending the original text", {
+      language: lang,
+      error: err.message,
+    });
     return src;
   }
 }
 
 /** How a language must be written (used in AI instructions). */
 function scriptNote(language) {
-  return {
-    English: "English",
-    Hindi: "Hindi written in Devanagari script (हिंदी) — not Roman letters",
-    Hinglish: "Hinglish: Hindi written in Roman (English) letters, mixed with common English words — not Devanagari",
-    Urdu: "Urdu written in Urdu (Nastaliq / Arabic) script (اردو) — not Devanagari, not Roman Urdu",
-    Arabic: "Arabic in Arabic script (العربية)",
-    Bangla: "Bangla in Bengali script (বাংলা)",
-    Marathi: "Marathi in Devanagari script (मराठी) — Marathi, not Hindi",
-    Gujarati: "Gujarati in Gujarati script (ગુજરાતી)",
-    Punjabi: "Punjabi in Gurmukhi script (ਪੰਜਾਬੀ)",
-    Tamil: "Tamil in Tamil script (தமிழ்)",
-    Telugu: "Telugu in Telugu script (తెలుగు)",
-    Kannada: "Kannada in Kannada script (ಕನ್ನಡ)",
-    Malayalam: "Malayalam in Malayalam script (മലയാളം)",
-  }[language] || language;
+  return (
+    {
+      English: "English",
+      Hindi: "Hindi written in Devanagari script (हिंदी) — not Roman letters",
+      Hinglish:
+        "Hinglish: Hindi written in Roman (English) letters, mixed with common English words — not Devanagari",
+      Urdu: "Urdu written in Urdu (Nastaliq / Arabic) script (اردو) — not Devanagari, not Roman Urdu",
+      Arabic: "Arabic in Arabic script (العربية)",
+      Bangla: "Bangla in Bengali script (বাংলা)",
+      Marathi: "Marathi in Devanagari script (मराठी) — Marathi, not Hindi",
+      Gujarati: "Gujarati in Gujarati script (ગુજરાતી)",
+      Punjabi: "Punjabi in Gurmukhi script (ਪੰਜਾਬੀ)",
+      Tamil: "Tamil in Tamil script (தமிழ்)",
+      Telugu: "Telugu in Telugu script (తెలుగు)",
+      Kannada: "Kannada in Kannada script (ಕನ್ನಡ)",
+      Malayalam: "Malayalam in Malayalam script (മലയാളം)",
+      Russian:
+        'Russian in Cyrillic script (русский) — polite "вы" form, not transliterated into Latin letters',
+    }[language] || language
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -227,23 +283,54 @@ function scriptNote(language) {
  * otherwise the configured language. Never throws.
  * @returns {Promise<{ languageCode: string, language: string|null, matched: boolean }>}
  */
-async function templateLanguageFor({ templateName, configuredLanguage, language }) {
+async function templateLanguageFor({
+  templateName,
+  configuredLanguage,
+  language,
+}) {
   const configured = String(configuredLanguage || "en_US");
-  const fallback = { languageCode: configured, language: languages.fromTemplateCode(configured), matched: false };
+  const fallback = {
+    languageCode: configured,
+    language: languages.fromTemplateCode(configured),
+    matched: false,
+  };
   const wanted = languages.info(languages.normalize(language));
   if (!templateName || !wanted || !wanted.waCodes.length) return fallback;
-  if (languages.fromTemplateCode(configured) === wanted.name) return { ...fallback, matched: true };
+  if (languages.fromTemplateCode(configured) === wanted.name)
+    return { ...fallback, matched: true };
   try {
-    const templates = await require("../whatsapp/openingTemplateService").getTemplates();
-    const approved = templates.filter((x) => x.name === templateName && String(x.status).toUpperCase() === "APPROVED");
+    const templates =
+      await require("../whatsapp/openingTemplateService").getTemplates();
+    const approved = templates.filter(
+      (x) =>
+        x.name === templateName &&
+        String(x.status).toUpperCase() === "APPROVED",
+    );
     for (const code of wanted.waCodes) {
-      const hit = approved.find((x) => String(x.language).toLowerCase() === code.toLowerCase());
-      if (hit) return { languageCode: hit.language, language: wanted.name, matched: true };
+      const hit = approved.find(
+        (x) => String(x.language).toLowerCase() === code.toLowerCase(),
+      );
+      if (hit)
+        return {
+          languageCode: hit.language,
+          language: wanted.name,
+          matched: true,
+        };
     }
-    const base = approved.find((x) => languages.fromTemplateCode(x.language) === wanted.name);
-    if (base) return { languageCode: base.language, language: wanted.name, matched: true };
+    const base = approved.find(
+      (x) => languages.fromTemplateCode(x.language) === wanted.name,
+    );
+    if (base)
+      return {
+        languageCode: base.language,
+        language: wanted.name,
+        matched: true,
+      };
   } catch (err) {
-    logger.info("[language] template list unavailable — using the configured template language", { error: err.message });
+    logger.info(
+      "[language] template list unavailable — using the configured template language",
+      { error: err.message },
+    );
   }
   return fallback;
 }
@@ -258,11 +345,26 @@ const TEMPLATE_RETRY_CODES = new Set([132000, 132001, 132012]);
  * language if Meta rejects the translation.
  * @returns {Promise<{ messageId: string|null, languageCode: string, language: string|null }>}
  */
-async function sendTemplateInLanguage({ phone, templateName, configuredLanguage, language, buildComponents }) {
+async function sendTemplateInLanguage({
+  phone,
+  templateName,
+  configuredLanguage,
+  language,
+  buildComponents,
+}) {
   const wa = require("../whatsapp/metaWhatsappClient");
-  const choice = await templateLanguageFor({ templateName, configuredLanguage, language });
+  const choice = await templateLanguageFor({
+    templateName,
+    configuredLanguage,
+    language,
+  });
   const send = async (code, lang) => {
-    const { messageId } = await wa.sendTemplateMessage({ phone, templateName, languageCode: code, components: buildComponents(lang) });
+    const { messageId } = await wa.sendTemplateMessage({
+      phone,
+      templateName,
+      languageCode: code,
+      components: buildComponents(lang),
+    });
     return { messageId, languageCode: code, language: lang };
   };
   const configured = String(configuredLanguage || "en_US");
@@ -271,7 +373,10 @@ async function sendTemplateInLanguage({ phone, templateName, configuredLanguage,
   } catch (err) {
     const code = Number(err?.metaError?.code ?? err?.code);
     if (choice.languageCode !== configured && TEMPLATE_RETRY_CODES.has(code)) {
-      logger.warn("[language] template translation rejected — sending the configured language", { templateName, tried: choice.languageCode });
+      logger.warn(
+        "[language] template translation rejected — sending the configured language",
+        { templateName, tried: choice.languageCode },
+      );
       return send(configured, languages.fromTemplateCode(configured));
     }
     throw err;

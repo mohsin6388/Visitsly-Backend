@@ -45,21 +45,32 @@ const normalizeLanguage = (value) => languageService.normalize(value);
 
 // How each language must be written (Hindi and Hinglish are separate languages).
 const LANGUAGE_WRITING = {
-  English: 'Write the ENTIRE reply in natural, simple English. Do NOT use Hindi/Hinglish words such as "aap", "hai", "ji", "kya", "haan", "nahi", "bataiye", "karein".',
-  Hindi: "Write the ENTIRE reply in simple Hindi using Devanagari script (हिंदी) — even when the customer types Hindi in Roman letters. Property words like BHK, flat, site visit, RERA and numbers may stay as they are, but every sentence is in Devanagari. Never reply in Roman Hinglish.",
-  Hinglish: "Write the reply in natural Roman-script Hinglish (Hindi + English mix, Roman letters only), like a friendly Indian sales consultant on WhatsApp. Never switch to Devanagari.",
+  English:
+    'Write the ENTIRE reply in natural, simple English. Do NOT use Hindi/Hinglish words such as "aap", "hai", "ji", "kya", "haan", "nahi", "bataiye", "karein".',
+  Hindi:
+    "Write the ENTIRE reply in simple Hindi using Devanagari script (हिंदी) — even when the customer types Hindi in Roman letters. Property words like BHK, flat, site visit, RERA and numbers may stay as they are, but every sentence is in Devanagari. Never reply in Roman Hinglish.",
+  Hinglish:
+    "Write the reply in natural Roman-script Hinglish (Hindi + English mix, Roman letters only), like a friendly Indian sales consultant on WhatsApp. Never switch to Devanagari.",
   Urdu: "Write the ENTIRE reply in Urdu using Urdu (Nastaliq / Arabic) script (اردو). Never use Devanagari Hindi or Roman Urdu.",
-  Arabic: "Write the ENTIRE reply in Arabic script (العربية). Do not switch to English or Hinglish.",
-  Bangla: "Write the ENTIRE reply in Bangla using Bangla script (বাংলা). Do not switch to English, Hindi or Hinglish.",
-  Marathi: "Write the ENTIRE reply in Marathi using Devanagari script (मराठी) — Marathi, not Hindi.",
-  Gujarati: "Write the ENTIRE reply in Gujarati using Gujarati script (ગુજરાતી).",
+  Arabic:
+    "Write the ENTIRE reply in Arabic script (العربية). Do not switch to English or Hinglish.",
+  Bangla:
+    "Write the ENTIRE reply in Bangla using Bangla script (বাংলা). Do not switch to English, Hindi or Hinglish.",
+  Marathi:
+    "Write the ENTIRE reply in Marathi using Devanagari script (मराठी) — Marathi, not Hindi.",
+  Gujarati:
+    "Write the ENTIRE reply in Gujarati using Gujarati script (ગુજરાતી).",
   Punjabi: "Write the ENTIRE reply in Punjabi using Gurmukhi script (ਪੰਜਾਬੀ).",
   Tamil: "Write the ENTIRE reply in Tamil using Tamil script (தமிழ்).",
   Telugu: "Write the ENTIRE reply in Telugu using Telugu script (తెలుగు).",
   Kannada: "Write the ENTIRE reply in Kannada using Kannada script (ಕನ್ನಡ).",
-  Malayalam: "Write the ENTIRE reply in Malayalam using Malayalam script (മലയാളം).",
+  Malayalam:
+    "Write the ENTIRE reply in Malayalam using Malayalam script (മലയാളം).",
+  Russian:
+    'Write the ENTIRE reply in natural, polite Russian using Cyrillic script (русский). Use the formal "вы" form. Never write Russian in Latin letters (no transliteration) and do not switch to English, Hindi or Hinglish. Property terms (BHK, RERA, site visit) may be explained in Russian; numbers, prices in Rs./INR, project names and links stay as they are.',
 };
-const EXAMPLES_NOTE = "The Hinglish examples in this prompt only show behaviour, not language.";
+const EXAMPLES_NOTE =
+  "The Hinglish examples in this prompt only show behaviour, not language.";
 const SWITCH_RULE =
   'If — and only if — the customer EXPLICITLY asks to change the language in their latest message (e.g. "Hindi mein baat karo", "Speak in English", "Urdu mein jawab do"), reply in the requested language and set language_change_request to that language; otherwise language_change_request = null. A single "ok", "yes", "thanks" or emoji is never a language change.';
 
@@ -93,7 +104,9 @@ function languageNoteFor(decision) {
 
 /** Text of a stored message for language reading (media labels stripped in detect.js). */
 function inboundTexts(messages) {
-  return messages.filter((m) => m.direction === "inbound" && m.type !== "reaction").map((m) => String(m.text || ""));
+  return messages
+    .filter((m) => m.direction === "inbound" && m.type !== "reaction")
+    .map((m) => String(m.text || ""));
 }
 
 /**
@@ -101,16 +114,31 @@ function inboundTexts(messages) {
  * Saves the result — except the "ask" case, which is saved only once the
  * question really goes out (see askLanguagePreference).
  */
-async function trackConversationLanguage({ conversation, recentMessages, message }) {
+async function trackConversationLanguage({
+  conversation,
+  recentMessages,
+  message,
+}) {
   const history = [...recentMessages];
-  if (message?._id && !history.some((m) => String(m._id) === String(message._id))) {
-    history.push({ _id: message._id, direction: "inbound", type: message.type, text: message.text || "" });
+  if (
+    message?._id &&
+    !history.some((m) => String(m._id) === String(message._id))
+  ) {
+    history.push({
+      _id: message._id,
+      direction: "inbound",
+      type: message.type,
+      text: message.text || "",
+    });
   }
   let lastOut = -1;
-  history.forEach((m, i) => { if (m.direction === "outbound") lastOut = i; });
+  history.forEach((m, i) => {
+    if (m.direction === "outbound") lastOut = i;
+  });
   const batch = inboundTexts(history.slice(lastOut + 1));
   const earlierInbound = inboundTexts(history.slice(0, lastOut + 1)).length;
-  const firstTurn = earlierInbound === 0 && recentMessages.length < HISTORY_LIMIT;
+  const firstTurn =
+    earlierInbound === 0 && recentMessages.length < HISTORY_LIMIT;
   const decision = languageService.decideLanguage({
     saved: {
       language: conversation.language,
@@ -122,7 +150,8 @@ async function trackConversationLanguage({ conversation, recentMessages, message
     inbound: inboundTexts(history),
     firstTurn,
   });
-  if (!decision.ask) await languageService.applyDecision(conversation, decision);
+  if (!decision.ask)
+    await languageService.applyDecision(conversation, decision);
   return decision;
 }
 
@@ -130,18 +159,36 @@ async function trackConversationLanguage({ conversation, recentMessages, message
  * E0: the one-time question, in English. Returns true when it was sent (this
  * turn is then complete). Never sent twice per conversation.
  */
-async function askLanguagePreference({ conversation, lead, message, settings }) {
+async function askLanguagePreference({
+  conversation,
+  lead,
+  message,
+  settings,
+}) {
   // A newer customer message is waiting → its run decides (and asks once).
-  if (await replyGuard.hasNewerInbound(conversation._id, message?._id)) return { handled: true };
-  if (!(await languageService.claimLanguagePrompt(conversation._id))) return { handled: false };
+  if (await replyGuard.hasNewerInbound(conversation._id, message?._id))
+    return { handled: true };
+  if (!(await languageService.claimLanguagePrompt(conversation._id)))
+    return { handled: false };
   const bot = String(settings?.assistant?.name || "").trim() || "Monica";
-  const options = ["English", "Hindi", "Arabic"].map((l) => languageService.displayName(l)).join(" · ");
+  const options = ["English", "Hindi", "Arabic"]
+    .map((l) => languageService.displayName(l))
+    .join(" · ");
   const text = `Hi! I'm ${bot} 😊\n${languageService.LANGUAGE_QUESTION}\n\n${options}`;
-  const set = { language: "English", languageSource: languageService.SOURCES.DETECTED, languageLockedAt: new Date() };
+  const set = {
+    language: "English",
+    languageSource: languageService.SOURCES.DETECTED,
+    languageLockedAt: new Date(),
+  };
   Object.assign(conversation, set, { languagePromptedAt: new Date() });
-  await Conversation.updateOne({ _id: conversation._id }, { $set: set }).catch(() => {});
+  await Conversation.updateOne({ _id: conversation._id }, { $set: set }).catch(
+    () => {},
+  );
   try {
-    const { messageId } = await metaWhatsappClient.sendToLead({ phone: lead.phone, text });
+    const { messageId } = await metaWhatsappClient.sendToLead({
+      phone: lead.phone,
+      text,
+    });
     const outbound = await recordOutboundMessage({
       conversationId: conversation._id,
       leadId: lead._id,
@@ -151,25 +198,49 @@ async function askLanguagePreference({ conversation, lead, message, settings }) 
       ownerId: conversation.ownerId,
     });
     await registerAiReply(conversation, lead);
-    emitToUser(conversation.ownerId, "conversation:aiReply", { conversationId: conversation._id, leadId: lead._id, message: outbound });
-    logger.info(`[language] Asked the language preference (first message was English) for lead ${lead._id}`);
+    emitToUser(conversation.ownerId, "conversation:aiReply", {
+      conversationId: conversation._id,
+      leadId: lead._id,
+      message: outbound,
+    });
+    logger.info(
+      `[language] Asked the language preference (first message was English) for lead ${lead._id}`,
+    );
     return { handled: true, sent: true };
   } catch (err) {
-    logger.error(`[language] Could not send the language question to lead ${lead._id}`, { error: err.response?.data || err.message });
+    logger.error(
+      `[language] Could not send the language question to lead ${lead._id}`,
+      { error: err.response?.data || err.message },
+    );
     return { handled: false };
   }
 }
 
 /** Language for backend-written text in this chat (saved language, else company default / region). */
 function chatLanguage(conversation, settings, lead) {
-  const region = require("./promptBuilder").detectRegion(lead?.phone) === "UAE" ? "AE" : "IN";
+  const region =
+    require("./promptBuilder").detectRegion(lead?.phone) === "UAE"
+      ? "AE"
+      : "IN";
   return languageService.languageFor(conversation, { settings, region });
 }
 
 function istNow() {
   const d = new Date(Date.now() + 330 * 60000);
-  const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-  return { date: d.toISOString().slice(0, 10), day: days[d.getUTCDay()], time: d.toISOString().slice(11, 16) };
+  const days = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+  ];
+  return {
+    date: d.toISOString().slice(0, 10),
+    day: days[d.getUTCDay()],
+    time: d.toISOString().slice(11, 16),
+  };
 }
 
 function humanGap(ms) {
@@ -189,19 +260,26 @@ function visitBlock(visit, { callOn }) {
     return [
       "",
       "SITE VISIT (main goal of this chat):",
-      "- STEP 1: once the customer's basic need is clear, or they like a property / ask for photos, price or location, invite them with ONE yes/no question only, e.g. \"Kya aap iski site visit karna chahenge?\". Do NOT ask for a day/time in this same message. Do not push; if they say not now, continue helping and invite again later naturally.",
-      "- STEP 2: only when they say yes, ask \"Kaunsa din aur time aapke liye theek rahega?\". Do NOT set wantsSiteVisit yet.",
+      '- STEP 1: once the customer\'s basic need is clear, or they like a property / ask for photos, price or location, invite them with ONE yes/no question only, e.g. "Kya aap iski site visit karna chahenge?". Do NOT ask for a day/time in this same message. Do not push; if they say not now, continue helping and invite again later naturally.',
+      '- STEP 2: only when they say yes, ask "Kaunsa din aur time aapke liye theek rahega?". Do NOT set wantsSiteVisit yet.',
       "- STEP 1-2 questions are only examples — always ask them in the customer's chat language and script.",
-      "- STEP 3: when they tell a day/time IN ANY LANGUAGE — even vague like \"kal subah\", \"shaam ko\", \"parso\", \"Sunday\", \"कल शाम\", \"நாளை காலை\", \"بكرة\", \"কাল সকালে\", \"उद्या\", \"రేపు\" — set wantsSiteVisit=true and ALWAYS fill proposedDate + proposedTime (never leave them empty when a day was given). Work out proposedDate as the exact YYYY-MM-DD from TODAY's date given above (kal = tomorrow, parso = day after) and proposedTime as HH:mm 24h (subah=11:00, dopahar=14:00, shaam=17:00; if only a day is given use 11:00). In your reply repeat the exact day, date and time and say the visit is booked.",
-      "- If they give only a time or a vague answer like \"baad mein\", ask for the day once more. NEVER set wantsSiteVisit without a real date.",
+      '- STEP 3: when they tell a day/time IN ANY LANGUAGE — even vague like "kal subah", "shaam ko", "parso", "Sunday", "कल शाम", "நாளை காலை", "بكرة", "কাল সকালে", "उद्या", "రేపు" — set wantsSiteVisit=true and ALWAYS fill proposedDate + proposedTime (never leave them empty when a day was given). Work out proposedDate as the exact YYYY-MM-DD from TODAY\'s date given above (kal = tomorrow, parso = day after) and proposedTime as HH:mm 24h (subah=11:00, dopahar=14:00, shaam=17:00; if only a day is given use 11:00). In your reply repeat the exact day, date and time and say the visit is booked.',
+      '- If they give only a time or a vague answer like "baad mein", ask for the day once more. NEVER set wantsSiteVisit without a real date.',
       `- ${callLine}`,
     ].join("\n");
   }
-  const when = visit.dateTentative ? "day/time NOT fixed yet" : `${visit.preferredDate} at ${visit.preferredTime}`;
+  const when = visit.dateTentative
+    ? "day/time NOT fixed yet"
+    : `${visit.preferredDate} at ${visit.preferredTime}`;
   const conf = visit.confirmation?.status || "none";
-  const lines = ["", `SITE VISIT ALREADY BOOKED: ${when}${visit.propertyName ? ` — ${visit.propertyName}` : ""}. Confirmation: ${conf}.`];
+  const lines = [
+    "",
+    `SITE VISIT ALREADY BOOKED: ${when}${visit.propertyName ? ` — ${visit.propertyName}` : ""}. Confirmation: ${conf}.`,
+  ];
   if (visit.dateTentative) {
-    lines.push("- Ask which day and time suits them (one question). When they tell it, set wantsSiteVisit=true with proposedDate/proposedTime.");
+    lines.push(
+      "- Ask which day and time suits them (one question). When they tell it, set wantsSiteVisit=true with proposedDate/proposedTime.",
+    );
   } else if (conf === "declined") {
     lines.push(
       "- The customer said they CANNOT come at that time. Politely ask which other day/time works, or when we should get back to them.",
@@ -211,35 +289,56 @@ function visitBlock(visit, { callOn }) {
   } else {
     lines.push(
       "- Do NOT book it again. Only if the customer asks to change the day/time, set wantsSiteVisit=true with the NEW proposedDate/proposedTime.",
-      conf === "confirmed" ? "- It is confirmed — if they ask, reassure them and share location details." : `- ${callLine}`,
+      conf === "confirmed"
+        ? "- It is confirmed — if they ask, reassure them and share location details."
+        : `- ${callLine}`,
     );
   }
   return lines.join("\n");
 }
 
-function buildContextBlock({ conversation, lead, language, languageSource = null, languageNote = "", recentMessages, visit = null, callOn = true, mediaLine = "", customInstructions = "", defaultLanguage = "" }) {
+function buildContextBlock({
+  conversation,
+  lead,
+  language,
+  languageSource = null,
+  languageNote = "",
+  recentMessages,
+  visit = null,
+  callOn = true,
+  mediaLine = "",
+  customInstructions = "",
+  defaultLanguage = "",
+}) {
   const now = istNow();
   const inbound = recentMessages.filter((m) => m.direction === "inbound");
   const prevInbound = inbound.length >= 2 ? inbound[inbound.length - 2] : null;
-  const gapMs = prevInbound ? Date.now() - new Date(prevInbound.timestamp).getTime() : 0;
+  const gapMs = prevInbound
+    ? Date.now() - new Date(prevInbound.timestamp).getTime()
+    : 0;
   const req = conversation.collectedRequirements || {};
   const known = [
     lead.name && !/^whatsapp\s/i.test(lead.name) && `Name: ${lead.name}`,
     req.bhk && `BHK: ${req.bhk}`,
     req.propertyType && `Type: ${req.propertyType}`,
-    (req.budgetMin != null || req.budgetMax != null) && `Budget: ${req.budgetMin ?? "?"} - ${req.budgetMax ?? "?"}`,
+    (req.budgetMin != null || req.budgetMax != null) &&
+      `Budget: ${req.budgetMin ?? "?"} - ${req.budgetMax ?? "?"}`,
     req.city && `City: ${req.city}`,
     req.location && `Location: ${req.location}`,
     req.projectName && `Project discussed: ${req.projectName}`,
     req.purpose && `Purpose: ${req.purpose}`,
     req.timeline && `Timeline: ${req.timeline}`,
-    conversation.meetingStatus && conversation.meetingStatus !== "none" && `Site visit status: ${conversation.meetingStatus}`,
+    conversation.meetingStatus &&
+      conversation.meetingStatus !== "none" &&
+      `Site visit status: ${conversation.meetingStatus}`,
   ].filter(Boolean);
 
   const lines = [];
   // The company's own instructions (Settings → AI assistant). Added before the
   // hard rules so the locked core rules always win if anything conflicts.
-  const custom = String(customInstructions || "").trim().slice(0, 1500);
+  const custom = String(customInstructions || "")
+    .trim()
+    .slice(0, 1500);
   if (custom) {
     lines.push(
       "",
@@ -261,7 +360,9 @@ function buildContextBlock({ conversation, lead, language, languageSource = null
     languageRule(language, defaultLanguage, languageSource),
     ...(languageNote ? [languageNote] : []),
   );
-  const memory = String(conversation.memory || conversation.aiSummary || "").trim();
+  const memory = String(
+    conversation.memory || conversation.aiSummary || "",
+  ).trim();
   if (memory || known.length) {
     lines.push(
       "",
@@ -308,16 +409,44 @@ function mediaSender(conversation, lead) {
       media,
       whatsappMessageId: messageId || null,
       ownerId: conversation.ownerId,
-    }).catch((err) => logger.warn("[ai] could not record media message", { error: err.message }));
+    }).catch((err) =>
+      logger.warn("[ai] could not record media message", {
+        error: err.message,
+      }),
+    );
   return {
     async image({ phone, imageUrl, caption }) {
-      const result = await metaWhatsappClient.sendImageMessage({ phone, imageUrl, caption });
-      await record("image", { url: imageUrl, caption: caption || null }, caption, result.messageId);
+      const result = await metaWhatsappClient.sendImageMessage({
+        phone,
+        imageUrl,
+        caption,
+      });
+      await record(
+        "image",
+        { url: imageUrl, caption: caption || null },
+        caption,
+        result.messageId,
+      );
       return result;
     },
     async document({ phone, documentUrl, filename, caption }) {
-      const result = await metaWhatsappClient.sendDocumentMessage({ phone, documentUrl, filename, caption });
-      await record("document", { url: documentUrl, filename: filename || null, mimeType: "application/pdf", caption: caption || null }, caption, result.messageId);
+      const result = await metaWhatsappClient.sendDocumentMessage({
+        phone,
+        documentUrl,
+        filename,
+        caption,
+      });
+      await record(
+        "document",
+        {
+          url: documentUrl,
+          filename: filename || null,
+          mimeType: "application/pdf",
+          caption: caption || null,
+        },
+        caption,
+        result.messageId,
+      );
       return result;
     },
   };
@@ -352,11 +481,18 @@ function mediaKindOf(property) {
   if (!property) return null;
   const images = Array.isArray(property.images) && property.images.length > 0;
   const brochure = Boolean(property.brochureUrl);
-  return images && brochure ? "both" : images ? "images" : brochure ? "brochure" : null;
+  return images && brochure
+    ? "both"
+    : images
+      ? "images"
+      : brochure
+        ? "brochure"
+        : null;
 }
 
 // A reply that offers photos / a brochure (any of the chat languages).
-const MEDIA_OFFER_RE = /(photo|pics?\b|picture|image|tasveer|brochure|broucher|फ़ोटो|फोटो|तस्वीर|ब्रोशर|ছবি|ব্রোশিওর|ব্রোশার|صور|كتيب|كتيّب|بروشور|بروشر|تصاویر|تصویر|ફોટા|ફોટો|બ્રોશર|ਫੋਟੋ|ਬਰੋਸ਼ਰ|புகைப்பட|ப்ரோஷர்|ఫోటో|బ్రోచర్|ಫೋಟೋ|ಬ್ರೋಷರ್|ഫോട്ടോ|ബ്രോഷ)/i;
+const MEDIA_OFFER_RE =
+  /(photo|pics?\b|picture|image|tasveer|brochure|broucher|फ़ोटो|फोटो|तस्वीर|ब्रोशर|ছবি|ব্রোশিওর|ব্রোশার|صور|كتيب|كتيّب|بروشور|بروشر|تصاویر|تصویر|ફોટા|ફોટો|બ્રોશર|ਫੋਟੋ|ਬਰੋਸ਼ਰ|புகைப்பட|ப்ரோஷர்|ఫోటో|బ్రోచర్|ಫೋಟೋ|ಬ್ರೋಷರ್|ഫോട്ടോ|ബ്രോഷ)/i;
 
 // "Shall I send photos / the brochure?" in the chat's language (catalog keys).
 const MEDIA_OFFER_KEY = {
@@ -365,7 +501,25 @@ const MEDIA_OFFER_KEY = {
   brochure: "media.offerBrochure",
 };
 // "send it" in the other chat languages (the English / Hinglish ones are listed below).
-const SEND_WORDS = ["भेजिए", "भेज दो", "पाठवा", "পাঠাও", "পাঠান", "அனுப்பு", "அனுப்புங்கள்", "పంపండి", "ಕಳುಹಿಸಿ", "അയക്കൂ", "મોકલો", "ਭੇਜੋ", "بھیجیں", "بھیج دیں", "أرسل", "ارسل", "ارسلها"];
+const SEND_WORDS = [
+  "भेजिए",
+  "भेज दो",
+  "पाठवा",
+  "পাঠাও",
+  "পাঠান",
+  "அனுப்பு",
+  "அனுப்புங்கள்",
+  "పంపండి",
+  "ಕಳುಹಿಸಿ",
+  "അയക്കൂ",
+  "મોકલો",
+  "ਭੇਜੋ",
+  "بھیجیں",
+  "بھیج دیں",
+  "أرسل",
+  "ارسل",
+  "ارسلها",
+];
 
 function isImageRequest(text = "") {
   const normalized = String(text).toLowerCase().trim();
@@ -605,13 +759,16 @@ const lastFallbackAt = new Map(); // conversationId -> timestamp
 
 function fallbackReplyText(language) {
   const custom = AI_FALLBACK_REPLY_TEXT.trim();
-  if (custom && languageService.detectLanguage(custom).language === language) return custom;
+  if (custom && languageService.detectLanguage(custom).language === language)
+    return custom;
   return languageService.t("ai.hold", language);
 }
 
 async function sendAiFallbackReply({ conversation, lead, language = null }) {
   if (!AI_FALLBACK_REPLY_ENABLED) return;
-  const text = fallbackReplyText(language || chatLanguage(conversation, null, lead));
+  const text = fallbackReplyText(
+    language || chatLanguage(conversation, null, lead),
+  );
 
   const key = String(conversation._id);
   const last = lastFallbackAt.get(key) || 0;
@@ -642,11 +799,18 @@ async function handleInbound({ conversation, lead, message }) {
   // tracked for every customer message, even when the AI stays silent
   // (manual takeover, paused AI) — reminders, follow-ups and calls use it.
   const recentMessages = (
-    await Message.find({ conversationId: conversation._id }).sort({ timestamp: -1 }).limit(HISTORY_LIMIT).lean()
+    await Message.find({ conversationId: conversation._id })
+      .sort({ timestamp: -1 })
+      .limit(HISTORY_LIMIT)
+      .lean()
   ).reverse();
   let languageDecision = null;
   try {
-    languageDecision = await trackConversationLanguage({ conversation, recentMessages, message });
+    languageDecision = await trackConversationLanguage({
+      conversation,
+      recentMessages,
+      message,
+    });
   } catch (err) {
     logger.warn("[language] language tracking failed", { error: err.message });
   }
@@ -673,36 +837,60 @@ async function handleInbound({ conversation, lead, message }) {
 
   // Record WHY the AI stayed silent so the inbox can tell the client, instead of failing quietly.
   const skip = (reason) => {
-    Conversation.updateOne({ _id: conversation._id }, { $set: { aiSkipReason: reason, aiSkipAt: new Date() } }).catch(() => {});
+    Conversation.updateOne(
+      { _id: conversation._id },
+      { $set: { aiSkipReason: reason, aiSkipAt: new Date() } },
+    ).catch(() => {});
     return scoreOnly();
   };
 
   const settings = await settingsService.getOrCreateSettings();
   if (settings.aiPaused) return skip("AI is paused. Turn it on in Settings.");
-  if (!settings.autoReplyEnabled) return skip("Auto-reply is off. Turn it on in Settings.");
-  if (settings.whatsappDisconnected) return skip("WhatsApp is disconnected. Reconnect it in WhatsApp → Connect number.");
+  if (!settings.autoReplyEnabled)
+    return skip("Auto-reply is off. Turn it on in Settings.");
+  if (settings.whatsappDisconnected)
+    return skip(
+      "WhatsApp is disconnected. Reconnect it in WhatsApp → Connect number.",
+    );
 
   const apiKey = await settingsService.getGeminiKey();
   if (!apiKey) {
     logger.warn(
       `[ai] No Gemini API key configured — skipping AI reply for lead ${lead._id}`,
     );
-    return skip("The AI is not set up for this account. Contact Visitsly support.");
+    return skip(
+      "The AI is not set up for this account. Contact Visitsly support.",
+    );
   }
 
   // SaaS: per-contact AI reply cap (e.g. trial = 15 replies per contact).
   // After that the AI stays silent; scoring still happens.
-  if (await aiReplyLimitReached(conversation, lead)) return skip("Your plan’s AI reply limit for this contact is reached. Upgrade your plan.");
+  if (await aiReplyLimitReached(conversation, lead))
+    return skip(
+      "Your plan’s AI reply limit for this contact is reached. Upgrade your plan.",
+    );
 
   // SaaS: no AI replies when the company's subscription is inactive or its
   // monthly AI-conversation quota is used up (scoring still happens).
-  if (!(await reserveAiConversation(conversation))) return skip("Your subscription is inactive or the AI conversation limit is reached. Check the Billing page.");
-  if (conversation.aiSkipReason) Conversation.updateOne({ _id: conversation._id }, { $set: { aiSkipReason: null, aiSkipAt: null } }).catch(() => {});
+  if (!(await reserveAiConversation(conversation)))
+    return skip(
+      "Your subscription is inactive or the AI conversation limit is reached. Check the Billing page.",
+    );
+  if (conversation.aiSkipReason)
+    Conversation.updateOne(
+      { _id: conversation._id },
+      { $set: { aiSkipReason: null, aiSkipAt: null } },
+    ).catch(() => {});
 
   // E0: the customer's first message is English (or can't be read) → ask the
   // language preference once, in English, before anything else.
   if (languageDecision?.ask) {
-    const asked = await askLanguagePreference({ conversation, lead, message, settings });
+    const asked = await askLanguagePreference({
+      conversation,
+      lead,
+      message,
+      settings,
+    });
     if (asked.handled) {
       if (asked.sent) scoreOnly();
       return;
@@ -727,13 +915,21 @@ async function handleInbound({ conversation, lead, message }) {
   let currentMessage = latestText;
   {
     let lastOut = -1;
-    recentMessages.forEach((m, i) => { if (m.direction === "outbound") lastOut = i; });
+    recentMessages.forEach((m, i) => {
+      if (m.direction === "outbound") lastOut = i;
+    });
     const unanswered = recentMessages
       .slice(lastOut + 1)
-      .filter((m) => m.direction === "inbound" && m.type !== "reaction" && String(m._id) !== String(message?._id))
+      .filter(
+        (m) =>
+          m.direction === "inbound" &&
+          m.type !== "reaction" &&
+          String(m._id) !== String(message?._id),
+      )
       .map((m) => String(m.text || "").trim())
       .filter(Boolean);
-    if (unanswered.length) currentMessage = [...unanswered, latestText].filter(Boolean).join("\n");
+    if (unanswered.length)
+      currentMessage = [...unanswered, latestText].filter(Boolean).join("\n");
   }
 
   const candidateProperties = await matchProperties({
@@ -753,36 +949,52 @@ async function handleInbound({ conversation, lead, message }) {
   });
 
   // Language decided above (services/language): saved language + its source.
-  const lockedLanguage = normalizeLanguage(conversation.language) || (languageDecision?.ask ? "English" : null);
+  const lockedLanguage =
+    normalizeLanguage(conversation.language) ||
+    (languageDecision?.ask ? "English" : null);
   const languageSource =
     conversation.languageSource ||
-    (languageDecision?.ask ? languageService.SOURCES.DETECTED : lockedLanguage ? languageService.SOURCES.SELECTED : null);
+    (languageDecision?.ask
+      ? languageService.SOURCES.DETECTED
+      : lockedLanguage
+        ? languageService.SOURCES.SELECTED
+        : null);
   if (lockedLanguage) aiRequirements.language = lockedLanguage;
-  const replyLanguage = lockedLanguage || chatLanguage(conversation, settings, lead);
+  const replyLanguage =
+    lockedLanguage || chatLanguage(conversation, settings, lead);
 
   // Show the real brochure availability of each suggested property (each
   // site keeps its own brochure) so the AI never offers what isn't uploaded.
-  for (const p of candidateProperties) await attachSiteBrochure(p).catch(() => {});
+  for (const p of candidateProperties)
+    await attachSiteBrochure(p).catch(() => {});
 
   // Which property is this turn about? 1) named in the message, 2) the one
   // the chat was already about, 3) the only suggestion.
   const lowerMsg = currentMessage.toLowerCase();
   let turnProperty =
-    candidateProperties.find((p) => p?.projectName && lowerMsg.includes(p.projectName.toLowerCase())) || null;
+    candidateProperties.find(
+      (p) => p?.projectName && lowerMsg.includes(p.projectName.toLowerCase()),
+    ) || null;
   if (!turnProperty && conversation.currentPropertyId) {
     turnProperty =
-      candidateProperties.find((p) => String(p._id) === String(conversation.currentPropertyId)) ||
-      (await Property.findOne({ _id: conversation.currentPropertyId, isActive: { $ne: false } }).catch(() => null));
+      candidateProperties.find(
+        (p) => String(p._id) === String(conversation.currentPropertyId),
+      ) ||
+      (await Property.findOne({
+        _id: conversation.currentPropertyId,
+        isActive: { $ne: false },
+      }).catch(() => null));
     if (turnProperty) await attachSiteBrochure(turnProperty).catch(() => {});
   }
-  if (!turnProperty && candidateProperties.length === 1) turnProperty = candidateProperties[0];
+  if (!turnProperty && candidateProperties.length === 1)
+    turnProperty = candidateProperties[0];
 
   const turnMediaKind = mediaKindOf(turnProperty);
   const mediaLine = turnProperty
     ? turnMediaKind
       ? `MEDIA for "${turnProperty.projectName}": ${turnMediaKind === "both" ? "photos and a brochure are" : turnMediaKind === "images" ? "photos are" : "a brochure is"} uploaded. When you share details of this property and the customer has not just received its media, end your reply with this offer${lockedLanguage ? "" : " (in the customer's language)"}: "${languageService.t(MEDIA_OFFER_KEY[turnMediaKind], replyLanguage)}". Offer nothing else (never offer ${turnMediaKind === "images" ? "a brochure" : turnMediaKind === "brochure" ? "photos" : "videos"}).`
       : `MEDIA for "${turnProperty.projectName}": NO photos or brochure uploaded. Never offer, promise or mention sending photos/brochure for it. If asked, say the team will share them soon.`
-    : "MEDIA: only offer photos/brochure for one specific property from AVAILABLE PROPERTIES whose \"Photos uploaded\" is above 0 or whose \"Brochure\" is available. Otherwise never offer media.";
+    : 'MEDIA: only offer photos/brochure for one specific property from AVAILABLE PROPERTIES whose "Photos uploaded" is above 0 or whose "Brochure" is available. Otherwise never offer media.';
 
   const assistant = settings.assistant || {};
   const pitchAllowed = isPitchCompany();
@@ -801,13 +1013,22 @@ async function handleInbound({ conversation, lead, message }) {
     botGender: assistant.gender || "female",
     pitchAllowed,
   });
-  const activeVisit = await Meeting.findOne({ leadId: lead._id, status: { $in: ["scheduled", "rescheduled"] } })
+  const activeVisit = await Meeting.findOne({
+    leadId: lead._id,
+    status: { $in: ["scheduled", "rescheduled"] },
+  })
     .sort({ createdAt: -1 })
     .populate("propertyId", "projectName")
     .lean()
     .catch(() => null);
-  if (activeVisit) activeVisit.propertyName = activeVisit.propertyId?.projectName || "";
-  const callOn = settings?.visitConfirm?.callEnabled !== false && require("../../config/voiceAgents").isConfigured() && require("../saas/subscription").voiceCallingAvailable(require("../../context/tenantContext").getOrg());
+  if (activeVisit)
+    activeVisit.propertyName = activeVisit.propertyId?.projectName || "";
+  const callOn =
+    settings?.visitConfirm?.callEnabled !== false &&
+    require("../../config/voiceAgents").isConfigured() &&
+    require("../saas/subscription").voiceCallingAvailable(
+      require("../../context/tenantContext").getOrg(),
+    );
   const systemInstruction = `${baseInstruction}\n${buildContextBlock({
     conversation,
     lead,
@@ -856,21 +1077,45 @@ async function handleInbound({ conversation, lead, message }) {
     let detected = normalizeLanguage(parsed.preferred_language);
     // Hindi typed in Roman letters, never chosen explicitly → Hinglish, so
     // the Devanagari-only Hindi lock doesn't surprise a Roman-script writer.
-    if (detected === "Hindi" && !/[\u0900-\u097F]/.test(currentMessage)) detected = "Hinglish";
+    if (detected === "Hindi" && !/[\u0900-\u097F]/.test(currentMessage))
+      detected = "Hinglish";
     if (detected) {
-      await languageService.applyDecision(conversation, { language: detected, source: languageService.SOURCES.DETECTED, changed: true, reason: "model" });
+      await languageService.applyDecision(conversation, {
+        language: detected,
+        source: languageService.SOURCES.DETECTED,
+        changed: true,
+        reason: "model",
+      });
     }
   }
   // E3: an explicit request the rules above did not catch ("can we continue in
   // Telugu?"). Only trusted when the customer really named that language.
   const requested = normalizeLanguage(parsed.language_change_request);
-  if (requested && requested !== conversation.language && languageService.mentionsLanguage(currentMessage, requested)) {
-    await languageService.applyDecision(conversation, { language: requested, source: languageService.SOURCES.SELECTED, changed: true, reason: "explicit_model", promptAnswered: Boolean(conversation.languagePromptedAt) });
+  if (
+    requested &&
+    requested !== conversation.language &&
+    languageService.mentionsLanguage(currentMessage, requested)
+  ) {
+    await languageService.applyDecision(conversation, {
+      language: requested,
+      source: languageService.SOURCES.SELECTED,
+      changed: true,
+      reason: "explicit_model",
+      promptAnswered: Boolean(conversation.languagePromptedAt),
+    });
   }
-  if (conversation.language) mergedRequirements.language = conversation.language;
+  if (conversation.language)
+    mergedRequirements.language = conversation.language;
   // Better name than the WhatsApp placeholder → update the lead.
-  if (parsed.name && /^whatsapp\s/i.test(lead.name || "") && String(parsed.name).trim().length >= 2) {
-    await Lead.updateOne({ _id: lead._id }, { $set: { name: String(parsed.name).trim().slice(0, 120) } }).catch(() => {});
+  if (
+    parsed.name &&
+    /^whatsapp\s/i.test(lead.name || "") &&
+    String(parsed.name).trim().length >= 2
+  ) {
+    await Lead.updateOne(
+      { _id: lead._id },
+      { $set: { name: String(parsed.name).trim().slice(0, 120) } },
+    ).catch(() => {});
   }
   conversation.collectedRequirements = mergedRequirements;
   conversation.lastIntent = parsed.intent;
@@ -893,7 +1138,8 @@ async function handleInbound({ conversation, lead, message }) {
   const referralContactNumber =
     settings.referral?.contactNumber || env.referral.contactNumber;
   // The "use Monica for your business" step is only for the platform owner's own company.
-  const referralEnabled = pitchAllowed && (settings.referral?.enabled ?? env.referral.enabled);
+  const referralEnabled =
+    pitchAllowed && (settings.referral?.enabled ?? env.referral.enabled);
 
   if (
     referralEnabled &&
@@ -942,7 +1188,9 @@ async function handleInbound({ conversation, lead, message }) {
   // reply was being made. If so, drop this reply — the run for the newest
   // message reads all unanswered messages and sends ONE reply for them.
   if (await replyGuard.hasNewerInbound(conversation._id, message?._id)) {
-    logger.info(`[ai] Newer customer message arrived — reply for lead ${lead._id} skipped (the newest message will be answered)`);
+    logger.info(
+      `[ai] Newer customer message arrived — reply for lead ${lead._id} skipped (the newest message will be answered)`,
+    );
     return;
   }
 
@@ -975,7 +1223,15 @@ async function handleInbound({ conversation, lead, message }) {
     await registerAiReply(conversation, lead);
 
     // A photo/PDF the CUSTOMER sent is not a request for our brochure/photos.
-    const customerSentMedia = ["image", "video", "audio", "document", "sticker", "location", "contacts"].includes(message?.type);
+    const customerSentMedia = [
+      "image",
+      "video",
+      "audio",
+      "document",
+      "sticker",
+      "location",
+      "contacts",
+    ].includes(message?.type);
     let wantsBrochure = !customerSentMedia && isBrochureRequest(currentMessage);
     let wantsImages = !customerSentMedia && isImageRequest(currentMessage);
 
@@ -999,46 +1255,49 @@ async function handleInbound({ conversation, lead, message }) {
      * "send it"
      * "send"
      */
-    const isPositiveConfirmation = [
-      "haan",
-      "ha",
-      "yes",
-      "y",
-      "ok",
-      "okay",
-      "sure",
-      "send",
-      "send it",
-      "bhejo",
-      "bhej do",
-      "share",
-      "share it",
-      "yes please",
-      "haan bhejo",
-      "haan send karo",
-      "haan share karo",
-      "ji",
-      "haan ji",
-      "ha ji",
-      "jee",
-      "please",
-      "pls",
-      "bilkul",
-      "zaroor",
-      "हाँ",
-      "हां",
-      "जी",
-      "भेजो",
-      "ঠিক আছে",
-      "হ্যাঁ",
-      "نعم",
-      ...SEND_WORDS,
-    ].some((phrase) => {
-      return (
-        normalizedLatest === phrase ||
-        normalizedLatest.startsWith(`${phrase} `)
-      );
-    }) || (normalizedLatest.length <= 40 && languageService.startsWithYes(normalizedLatest));
+    const isPositiveConfirmation =
+      [
+        "haan",
+        "ha",
+        "yes",
+        "y",
+        "ok",
+        "okay",
+        "sure",
+        "send",
+        "send it",
+        "bhejo",
+        "bhej do",
+        "share",
+        "share it",
+        "yes please",
+        "haan bhejo",
+        "haan send karo",
+        "haan share karo",
+        "ji",
+        "haan ji",
+        "ha ji",
+        "jee",
+        "please",
+        "pls",
+        "bilkul",
+        "zaroor",
+        "हाँ",
+        "हां",
+        "जी",
+        "भेजो",
+        "ঠিক আছে",
+        "হ্যাঁ",
+        "نعم",
+        ...SEND_WORDS,
+      ].some((phrase) => {
+        return (
+          normalizedLatest === phrase ||
+          normalizedLatest.startsWith(`${phrase} `)
+        );
+      }) ||
+      (normalizedLatest.length <= 40 &&
+        languageService.startsWithYes(normalizedLatest));
 
     /*
      * The property this chat is about right now (decided before the reply,
@@ -1054,12 +1313,31 @@ async function handleInbound({ conversation, lead, message }) {
     const offer = conversation.mediaOffer;
     // Only an offer made in OUR LAST reply counts — a "haan" to a later
     // question (e.g. "visit karenge?") must not send old photos.
-    const lastOutbound = [...recentMessages].reverse().find((m) => m.direction === "outbound");
-    const offerInLastReply = Boolean(lastOutbound && MEDIA_OFFER_RE.test(String(lastOutbound.text || "")) && /\?|؟/.test(String(lastOutbound.text || "")));
-    const offerFresh = offerInLastReply && offer?.propertyId && offer?.kind && offer.at && Date.now() - new Date(offer.at).getTime() < 24 * 3600 * 1000;
+    const lastOutbound = [...recentMessages]
+      .reverse()
+      .find((m) => m.direction === "outbound");
+    const offerInLastReply = Boolean(
+      lastOutbound &&
+      MEDIA_OFFER_RE.test(String(lastOutbound.text || "")) &&
+      /\?|؟/.test(String(lastOutbound.text || "")),
+    );
+    const offerFresh =
+      offerInLastReply &&
+      offer?.propertyId &&
+      offer?.kind &&
+      offer.at &&
+      Date.now() - new Date(offer.at).getTime() < 24 * 3600 * 1000;
     let offerProperty = null;
-    if (isPositiveConfirmation && offerFresh && !wantsBrochure && !wantsImages && !requirements.__pendingBrochure) {
-      offerProperty = await Property.findById(offer.propertyId).catch(() => null);
+    if (
+      isPositiveConfirmation &&
+      offerFresh &&
+      !wantsBrochure &&
+      !wantsImages &&
+      !requirements.__pendingBrochure
+    ) {
+      offerProperty = await Property.findById(offer.propertyId).catch(
+        () => null,
+      );
       if (offerProperty) {
         wantsImages = offer.kind === "both" || offer.kind === "images";
         wantsBrochure = offer.kind === "both" || offer.kind === "brochure";
@@ -1117,7 +1395,10 @@ async function handleInbound({ conversation, lead, message }) {
           (await Property.findOne({
             isActive: true,
             projectName: {
-              $regex: normalizedCurrentMessage.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+              $regex: normalizedCurrentMessage.replace(
+                /[.*+?^${}()|[\]\\]/g,
+                "\\$&",
+              ),
               $options: "i",
             },
           })) || null;
@@ -1175,16 +1456,21 @@ async function handleInbound({ conversation, lead, message }) {
 
         if (pendingProperty?.brochureUrl) {
           try {
-            const brochureResult = await mediaSender(conversation, lead).document(
-              {
-                phone: lead.phone,
-                documentUrl: pendingProperty.brochureUrl,
-                filename:
-                  pendingProperty.brochureName ||
-                  `${pendingProperty.projectName || "property"}-brochure.pdf`,
-                caption: languageService.t("media.brochureCaption", conversation.language || replyLanguage, { project: pendingProperty.projectName || "Property" }),
-              },
-            );
+            const brochureResult = await mediaSender(
+              conversation,
+              lead,
+            ).document({
+              phone: lead.phone,
+              documentUrl: pendingProperty.brochureUrl,
+              filename:
+                pendingProperty.brochureName ||
+                `${pendingProperty.projectName || "property"}-brochure.pdf`,
+              caption: languageService.t(
+                "media.brochureCaption",
+                conversation.language || replyLanguage,
+                { project: pendingProperty.projectName || "Property" },
+              ),
+            });
 
             logger.info(`[ai] Pending brochure sent to lead ${lead._id}`, {
               propertyId: pendingProperty._id,
@@ -1263,16 +1549,26 @@ async function handleInbound({ conversation, lead, message }) {
            * Send images if available.
            */
           if (hasImages) {
-            for (let i = 0; i < Math.min(property.images.length, MAX_PROPERTY_PHOTOS); i++) {
+            for (
+              let i = 0;
+              i < Math.min(property.images.length, MAX_PROPERTY_PHOTOS);
+              i++
+            ) {
               try {
-                const imageResult = await mediaSender(conversation, lead).image({
-                  phone: lead.phone,
-                  imageUrl: property.images[i],
-                  caption:
-                    i === 0
-                      ? languageService.t("media.photosCaption", conversation.language || replyLanguage, { project: property.projectName || "Property" })
-                      : undefined,
-                });
+                const imageResult = await mediaSender(conversation, lead).image(
+                  {
+                    phone: lead.phone,
+                    imageUrl: property.images[i],
+                    caption:
+                      i === 0
+                        ? languageService.t(
+                            "media.photosCaption",
+                            conversation.language || replyLanguage,
+                            { project: property.projectName || "Property" },
+                          )
+                        : undefined,
+                  },
+                );
 
                 logger.info(`[ai] Property image sent to lead ${lead._id}`, {
                   propertyId: property._id,
@@ -1298,15 +1594,21 @@ async function handleInbound({ conversation, lead, message }) {
            */
           if (hasBrochure) {
             try {
-              const brochureResult =
-                await mediaSender(conversation, lead).document({
-                  phone: lead.phone,
-                  documentUrl: property.brochureUrl,
-                  filename:
-                    property.brochureName ||
-                    `${property.projectName || "property"}-brochure.pdf`,
-                  caption: languageService.t("media.brochureCaption", conversation.language || replyLanguage, { project: property.projectName || "Property" }),
-                });
+              const brochureResult = await mediaSender(
+                conversation,
+                lead,
+              ).document({
+                phone: lead.phone,
+                documentUrl: property.brochureUrl,
+                filename:
+                  property.brochureName ||
+                  `${property.projectName || "property"}-brochure.pdf`,
+                caption: languageService.t(
+                  "media.brochureCaption",
+                  conversation.language || replyLanguage,
+                  { project: property.projectName || "Property" },
+                ),
+              });
 
               logger.info(`[ai] Brochure sent to lead ${lead._id}`, {
                 propertyId: property._id,
@@ -1342,16 +1644,26 @@ async function handleInbound({ conversation, lead, message }) {
            * No brochure fallback here.
            */
           if (hasImages) {
-            for (let i = 0; i < Math.min(property.images.length, MAX_PROPERTY_PHOTOS); i++) {
+            for (
+              let i = 0;
+              i < Math.min(property.images.length, MAX_PROPERTY_PHOTOS);
+              i++
+            ) {
               try {
-                const imageResult = await mediaSender(conversation, lead).image({
-                  phone: lead.phone,
-                  imageUrl: property.images[i],
-                  caption:
-                    i === 0
-                      ? languageService.t("media.photosCaption", conversation.language || replyLanguage, { project: property.projectName || "Property" })
-                      : undefined,
-                });
+                const imageResult = await mediaSender(conversation, lead).image(
+                  {
+                    phone: lead.phone,
+                    imageUrl: property.images[i],
+                    caption:
+                      i === 0
+                        ? languageService.t(
+                            "media.photosCaption",
+                            conversation.language || replyLanguage,
+                            { project: property.projectName || "Property" },
+                          )
+                        : undefined,
+                  },
+                );
 
                 logger.info(`[ai] Property image sent to lead ${lead._id}`, {
                   propertyId: property._id,
@@ -1388,15 +1700,21 @@ async function handleInbound({ conversation, lead, message }) {
            */
           if (hasBrochure) {
             try {
-              const brochureResult =
-                await mediaSender(conversation, lead).document({
-                  phone: lead.phone,
-                  documentUrl: property.brochureUrl,
-                  filename:
-                    property.brochureName ||
-                    `${property.projectName || "property"}-brochure.pdf`,
-                  caption: languageService.t("media.brochureCaption", conversation.language || replyLanguage, { project: property.projectName || "Property" }),
-                });
+              const brochureResult = await mediaSender(
+                conversation,
+                lead,
+              ).document({
+                phone: lead.phone,
+                documentUrl: property.brochureUrl,
+                filename:
+                  property.brochureName ||
+                  `${property.projectName || "property"}-brochure.pdf`,
+                caption: languageService.t(
+                  "media.brochureCaption",
+                  conversation.language || replyLanguage,
+                  { project: property.projectName || "Property" },
+                ),
+              });
 
               logger.info(`[ai] Brochure sent to lead ${lead._id}`, {
                 propertyId: property._id,
@@ -1486,10 +1804,14 @@ async function handleInbound({ conversation, lead, message }) {
               /*
                * Send asking message.
                */
-              const alternateMessage = languageService.t("media.altBrochure", conversation.language || replyLanguage, {
-                project: property.projectName || "—",
-                other: alternateProperty.projectName || "—",
-              });
+              const alternateMessage = languageService.t(
+                "media.altBrochure",
+                conversation.language || replyLanguage,
+                {
+                  project: property.projectName || "—",
+                  other: alternateProperty.projectName || "—",
+                },
+              );
 
               try {
                 const textResult = await metaWhatsappClient.sendToLead({
@@ -1543,29 +1865,46 @@ async function handleInbound({ conversation, lead, message }) {
     // Remember which property the chat is about now, and whether the reply
     // offered its media — the next "haan / ok / bhejo" then sends exactly that.
     try {
-      const ref = String(parsed?.property_reference || parsed?.extractedRequirements?.projectName || "").trim().toLowerCase();
+      const ref = String(
+        parsed?.property_reference ||
+          parsed?.extractedRequirements?.projectName ||
+          "",
+      )
+        .trim()
+        .toLowerCase();
       currentPropertyAfter =
-        (ref && candidateProperties.find((p) => p?.projectName && p.projectName.toLowerCase() === ref)) ||
+        (ref &&
+          candidateProperties.find(
+            (p) => p?.projectName && p.projectName.toLowerCase() === ref,
+          )) ||
         requestedProperty ||
         turnProperty ||
         null;
-      if (currentPropertyAfter) conversation.currentPropertyId = currentPropertyAfter._id;
+      if (currentPropertyAfter)
+        conversation.currentPropertyId = currentPropertyAfter._id;
       const sentMediaNow = Boolean(wantsImages || wantsBrochure);
-      const kindAfter = currentPropertyAfter ? mediaKindOf(currentPropertyAfter) : null;
+      const kindAfter = currentPropertyAfter
+        ? mediaKindOf(currentPropertyAfter)
+        : null;
       const offered =
         kindAfter &&
         !sentMediaNow &&
         /\?|؟/.test(outboundText) &&
         MEDIA_OFFER_RE.test(outboundText);
       if (offered) {
-        conversation.mediaOffer = { propertyId: currentPropertyAfter._id, kind: kindAfter, at: new Date() };
+        conversation.mediaOffer = {
+          propertyId: currentPropertyAfter._id,
+          kind: kindAfter,
+          at: new Date(),
+        };
       } else if (sentMediaNow) {
         conversation.mediaOffer = { propertyId: null, kind: null, at: null };
       }
     } catch (err) {
-      logger.warn("[ai] could not update current property / media offer", { error: err.message });
+      logger.warn("[ai] could not update current property / media offer", {
+        error: err.message,
+      });
     }
-
   } catch (err) {
     logger.error(
       `[ai] Failed to send AI reply for lead ${lead._id} via Meta WhatsApp Cloud API`,
@@ -1586,15 +1925,26 @@ async function handleInbound({ conversation, lead, message }) {
   const llmWantsVisit =
     parsed.wantsSiteVisit ||
     parsed.intent === "ready_to_visit" ||
-    (!["image", "video", "audio", "document", "sticker"].includes(message?.type) && isSiteVisitRequest(currentMessage));
+    (!["image", "video", "audio", "document", "sticker"].includes(
+      message?.type,
+    ) &&
+      isSiteVisitRequest(currentMessage));
   // Safety net: the model sometimes forgets wantsSiteVisit even though the customer just answered
   // "which day/time?" (the reply then promises a confirmation call that never gets scheduled).
   const visitInference = require("./visitInference");
   let inferredVisit = null;
   if (!llmWantsVisit) {
     try {
-      inferredVisit = visitInference.inferVisitFromChat({ recentMessages, currentMessage, messageType: message?.type });
-      if (inferredVisit) logger.info("[ai] Site visit inferred from chat (LLM did not flag it)", { leadId: lead._id, ...inferredVisit });
+      inferredVisit = visitInference.inferVisitFromChat({
+        recentMessages,
+        currentMessage,
+        messageType: message?.type,
+      });
+      if (inferredVisit)
+        logger.info(
+          "[ai] Site visit inferred from chat (LLM did not flag it)",
+          { leadId: lead._id, ...inferredVisit },
+        );
     } catch (err) {
       logger.warn("[ai] visit inference failed", { error: err.message });
     }
@@ -1604,12 +1954,19 @@ async function handleInbound({ conversation, lead, message }) {
   if (wantsSiteVisit) {
     // "kal subah" / "shaam ko" / "parso" → exact date + time computed here (IST), not guessed by the model.
     const said = visitInference.parseWhen(currentMessage);
-    const visitDate = said.date || inferredVisit?.date || parsed.proposedDate || null;
-    const visitTime = said.time || inferredVisit?.time || parsed.proposedTime || null;
-    const hasOpenVisit = await Meeting.exists({ leadId: lead._id, status: { $in: ["scheduled", "rescheduled"] } });
+    const visitDate =
+      said.date || inferredVisit?.date || parsed.proposedDate || null;
+    const visitTime =
+      said.time || inferredVisit?.time || parsed.proposedTime || null;
+    const hasOpenVisit = await Meeting.exists({
+      leadId: lead._id,
+      status: { $in: ["scheduled", "rescheduled"] },
+    });
     if (!visitDate && !hasOpenVisit) {
       // Customer is interested but has not given a day yet → the AI asks for it; no booking / call until then.
-      logger.info("[ai] Visit interest without a date — waiting for day/time", { leadId: lead._id });
+      logger.info("[ai] Visit interest without a date — waiting for day/time", {
+        leadId: lead._id,
+      });
     } else {
       const visitProperty =
         currentPropertyAfter ||
@@ -1714,7 +2071,11 @@ async function startConversation({
     "Hi! Thanks for your interest. I'm here to help you find the right property 🙂";
   // E5: a chat whose language is already saved gets the opening in that language.
   const savedLanguage = normalizeLanguage(conversation.language);
-  if (savedLanguage && !templateOverride) openingText = await languageService.translateText(openingText, savedLanguage);
+  if (savedLanguage && !templateOverride)
+    openingText = await languageService.translateText(
+      openingText,
+      savedLanguage,
+    );
 
   let outbound = null;
   let usedTemplate = false;
@@ -1834,7 +2195,10 @@ async function startConversation({
       // template. It comes ONLY from this lead's organization (selected in its
       // WhatsApp settings and re-validated against its own Meta account).
       // There is deliberately no env / other-tenant / plain-text fallback.
-      const resolved = await openingTemplateService.resolveForSend({ lead, language: savedLanguage });
+      const resolved = await openingTemplateService.resolveForSend({
+        lead,
+        language: savedLanguage,
+      });
 
       let messageId;
       try {
@@ -1874,7 +2238,9 @@ async function startConversation({
       {
         error: err.metaError || err.response?.data || err.message,
         code: err.code,
-        organizationId: tenantContext.orgId() ? String(tenantContext.orgId()) : null,
+        organizationId: tenantContext.orgId()
+          ? String(tenantContext.orgId())
+          : null,
         phone: lead.phone,
       },
     );
@@ -1976,8 +2342,13 @@ function mergeRequirements(existing, incoming = {}) {
  */
 async function createSiteVisit({ lead, conversation, date, time, property }) {
   const today = istNow().date;
-  const givenDate = /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) && String(date) >= today ? String(date) : null;
-  const givenTime = /^\d{1,2}:\d{2}$/.test(String(time || "")) ? String(time).padStart(5, "0") : null;
+  const givenDate =
+    /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) && String(date) >= today
+      ? String(date)
+      : null;
+  const givenTime = /^\d{1,2}:\d{2}$/.test(String(time || ""))
+    ? String(time).padStart(5, "0")
+    : null;
 
   const propertyMatch = property?._id
     ? { propertyId: property._id }
@@ -1989,17 +2360,27 @@ async function createSiteVisit({ lead, conversation, date, time, property }) {
   }).sort({ createdAt: -1 });
   // A visit already being confirmed for this lead (any property) is the same visit.
   if (!meeting && !property?._id) {
-    meeting = await Meeting.findOne({ leadId: lead._id, status: { $in: ["scheduled", "rescheduled"] } }).sort({ createdAt: -1 });
+    meeting = await Meeting.findOne({
+      leadId: lead._id,
+      status: { $in: ["scheduled", "rescheduled"] },
+    }).sort({ createdAt: -1 });
   }
 
   let isNew = false;
   let changed = false;
   if (meeting) {
-    const prevConf = meeting.confirmation?.toObject?.() || meeting.confirmation || {};
+    const prevConf =
+      meeting.confirmation?.toObject?.() || meeting.confirmation || {};
     const newDate = givenDate || meeting.preferredDate;
-    const newTime = givenTime || (givenDate && meeting.dateTentative ? "11:00" : meeting.preferredTime);
-    changed = newDate !== meeting.preferredDate || newTime !== meeting.preferredTime || (meeting.dateTentative && Boolean(givenDate));
-    const reopened = prevConf.status === "declined" && Boolean(givenDate || givenTime);
+    const newTime =
+      givenTime ||
+      (givenDate && meeting.dateTentative ? "11:00" : meeting.preferredTime);
+    changed =
+      newDate !== meeting.preferredDate ||
+      newTime !== meeting.preferredTime ||
+      (meeting.dateTentative && Boolean(givenDate));
+    const reopened =
+      prevConf.status === "declined" && Boolean(givenDate || givenTime);
     if (!changed && !reopened) {
       // Same visit mentioned again ("haan main aa raha hoon") — nothing to change,
       // and the confirmation already running must NOT start over (no repeat call).
@@ -2014,12 +2395,22 @@ async function createSiteVisit({ lead, conversation, date, time, property }) {
     meeting.preferredTime = newTime;
     if (givenDate) meeting.dateTentative = false;
     if (property?._id) meeting.propertyId = property._id;
-    const confirmationRan = Boolean(prevConf.calledAt || prevConf.sentAt || ["pending", "declined", "confirmed"].includes(prevConf.status));
+    const confirmationRan = Boolean(
+      prevConf.calledAt ||
+      prevConf.sentAt ||
+      ["pending", "declined", "confirmed"].includes(prevConf.status),
+    );
     if (confirmationRan && givenDate) {
       // The customer picked the new day/time themselves in the chat (after the
       // call / WhatsApp confirmation) → that IS their confirmation.
       meeting.status = "rescheduled";
-      meeting.confirmation = { ...prevConf, status: "confirmed", confirmedVia: "whatsapp", repliedAt: new Date(), error: null };
+      meeting.confirmation = {
+        ...prevConf,
+        status: "confirmed",
+        confirmedVia: "whatsapp",
+        repliedAt: new Date(),
+        error: null,
+      };
     } else {
       meeting.status = "scheduled";
       meeting.confirmation = { status: "none" };
@@ -2027,7 +2418,9 @@ async function createSiteVisit({ lead, conversation, date, time, property }) {
     meeting.markModified("confirmation");
     await meeting.save();
     if (meeting.confirmation?.status === "confirmed") {
-      require("../visits/visitConfirmation").notifyOwner(meeting.ownerId, lead, meeting, "confirmed", "whatsapp").catch(() => {});
+      require("../visits/visitConfirmation")
+        .notifyOwner(meeting.ownerId, lead, meeting, "confirmed", "whatsapp")
+        .catch(() => {});
     }
   } else {
     isNew = true;
@@ -2035,7 +2428,11 @@ async function createSiteVisit({ lead, conversation, date, time, property }) {
       leadId: lead._id,
       ownerId: conversation.ownerId,
       propertyId: property?._id || null,
-      preferredDate: givenDate || new Date(Date.now() + 330 * 60000 + 2 * 86400000).toISOString().slice(0, 10), // placeholder until the customer picks a day
+      preferredDate:
+        givenDate ||
+        new Date(Date.now() + 330 * 60000 + 2 * 86400000)
+          .toISOString()
+          .slice(0, 10), // placeholder until the customer picks a day
       preferredTime: givenTime || "11:00",
       dateTentative: !givenDate,
       status: "scheduled",
@@ -2112,19 +2509,35 @@ async function createSiteVisit({ lead, conversation, date, time, property }) {
           lines: [
             `📞 ${lead.phone || "-"}`,
             `🗓 ${preferredDate} · ${preferredTime}`,
-            property ? `🏠 ${property.projectName}${property.city ? `, ${property.city}` : ""}` : "",
-            meeting.dateTentative ? "Customer ne visit ke liye haan kaha — din/time AI call par fix hoga." : "AI ne WhatsApp par visit book ki hai. Confirmation call/WhatsApp apne aap jayega.",
+            property
+              ? `🏠 ${property.projectName}${property.city ? `, ${property.city}` : ""}`
+              : "",
+            meeting.dateTentative
+              ? "Customer ne visit ke liye haan kaha — din/time AI call par fix hoga."
+              : "AI ne WhatsApp par visit book ki hai. Confirmation call/WhatsApp apne aap jayega.",
           ],
           link: "/site-visits",
-          templateValues: [lead.name || "Lead", lead.phone || "-", `${preferredDate} ${preferredTime}`, property?.projectName || "-", "Site visit booked"],
+          templateValues: [
+            lead.name || "Lead",
+            lead.phone || "-",
+            `${preferredDate} ${preferredTime}`,
+            property?.projectName || "-",
+            "Site visit booked",
+          ],
         });
       }
     } catch (err) {
-      logger.warn("[ai] visit-booked owner alert failed", { error: err.message });
+      logger.warn("[ai] visit-booked owner alert failed", {
+        error: err.message,
+      });
     }
   }
 
-  emitToUser(conversation.ownerId, isNew ? "meeting:created" : "meeting:updated", { meeting });
+  emitToUser(
+    conversation.ownerId,
+    isNew ? "meeting:created" : "meeting:updated",
+    { meeting },
+  );
 
   // Automatic confirmation call right after booking (client's toggle ON).
   if ((isNew || changed) && meeting.confirmation?.status === "none") {

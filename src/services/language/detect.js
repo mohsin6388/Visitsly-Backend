@@ -26,6 +26,7 @@ const SCRIPTS = [
   ["Kannada", /[ಀ-೿]/u],
   ["Malayalam", /[ഀ-ൿ]/u],
   ["Arabic", /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿]/u],
+  ["Cyrillic", /[\u0400-\u052F]/u],
   ["Latin", /[A-Za-zÀ-ɏ]/u],
 ];
 const SCRIPT_LANGUAGE = {
@@ -73,16 +74,27 @@ function mainScript(text) {
 /* Tokens                                                              */
 /* ------------------------------------------------------------------ */
 function stripNoise(text) {
-  return String(text || "")
-    // inbox labels for media ("[Photo] caption", "[Voice note] transcript")
-    .replace(/^\s*\[(photo|video|voice note|document[^\]]*|sticker|location|contact|reaction|[a-z_]+ message)\]\s*/i, "")
-    .replace(/https?:\/\/\S+|www\.\S+/gi, " ")
-    .replace(/\S+@\S+\.\S+/g, " ")
-    .replace(/[@#]\w+/g, " ");
+  return (
+    String(text || "")
+      // inbox labels for media ("[Photo] caption", "[Voice note] transcript")
+      .replace(
+        /^\s*\[(photo|video|voice note|document[^\]]*|sticker|location|contact|reaction|[a-z_]+ message)\]\s*/i,
+        "",
+      )
+      .replace(/https?:\/\/\S+|www\.\S+/gi, " ")
+      .replace(/\S+@\S+\.\S+/g, " ")
+      .replace(/[@#]\w+/g, " ")
+  );
 }
 
 function tokens(text) {
-  return (stripNoise(text).toLowerCase().match(/[\p{L}\p{M}']+/gu) || []).map((t) => t.replace(/^'+|'+$/g, "")).filter(Boolean);
+  return (
+    stripNoise(text)
+      .toLowerCase()
+      .match(/[\p{L}\p{M}']+/gu) || []
+  )
+    .map((t) => t.replace(/^'+|'+$/g, ""))
+    .filter(Boolean);
 }
 
 /* ------------------------------------------------------------------ */
@@ -138,8 +150,12 @@ const HINDI_WORDS = set(`
 // Arabic script: Urdu vs Arabic.
 const URDU_LETTERS = /[ٹڈڑںھہۂۃیےۓکگچپژ]/gu;
 const ARABIC_LETTERS = /[ةيىك]/gu;
-const URDU_WORDS = set("ہے ہیں میں کیا نہیں آپ کے کی کا کو سے اور مجھے چاہیے ہوں تھا تھی کب کہاں کتنا جی ہاں شکریہ ٹھیک بات کریں");
-const ARABIC_WORDS = set("في من على هل أن ان ما انا أنا نعم شكرا شكراً مرحبا السلام أريد اريد شقة كم هذا هذه عندي عندك ممكن الله لو");
+const URDU_WORDS = set(
+  "ہے ہیں میں کیا نہیں آپ کے کی کا کو سے اور مجھے چاہیے ہوں تھا تھی کب کہاں کتنا جی ہاں شکریہ ٹھیک بات کریں",
+);
+const ARABIC_WORDS = set(
+  "في من على هل أن ان ما انا أنا نعم شكرا شكراً مرحبا السلام أريد اريد شقة كم هذا هذه عندي عندك ممكن الله لو",
+);
 
 // Acknowledgements / fillers that never decide a language on their own.
 const NEUTRAL = set(`
@@ -154,6 +170,7 @@ const NEUTRAL = set(`
   ശരി അതെ ഇല്ല നന്ദി ഓക്കെ
   હા ના બરાબર આભાર ઓકે
   ਹਾਂ ਨਹੀਂ ਠੀਕ ਧੰਨਵਾਦ ਓਕੇ
+  да нет спасибо ок окей хорошо ладно ага угу привет здравствуйте пока
 `);
 
 function count(list, words, weight = 1) {
@@ -181,11 +198,20 @@ function detectLanguage(text) {
   const out = (language, confident = true) => ({
     language,
     confident: Boolean(language) && confident,
-    substantive: Boolean(language) && confident && !neutral && meaningful.length >= 2,
+    substantive:
+      Boolean(language) && confident && !neutral && meaningful.length >= 2,
     neutral,
     script,
   });
   if (!script || !words.length) return out(null, false);
+
+  if (script === "Cyrillic") {
+    // Ukrainian / Belarusian letters that Russian never uses → not Russian (left undecided).
+    const joined = words.join(" ");
+    if (/[іїєґў]/u.test(joined) && !/[ыэё]/u.test(joined))
+      return out(null, false);
+    return out("Russian");
+  }
 
   if (SCRIPT_LANGUAGE[script]) return out(SCRIPT_LANGUAGE[script]);
 
@@ -197,14 +223,18 @@ function detectLanguage(text) {
 
   if (script === "Arabic") {
     const joined = words.join(" ");
-    const urdu = (joined.match(URDU_LETTERS) || []).length + 3 * count(words, URDU_WORDS);
-    const arabic = (joined.match(ARABIC_LETTERS) || []).length + 3 * count(words, ARABIC_WORDS);
+    const urdu =
+      (joined.match(URDU_LETTERS) || []).length + 3 * count(words, URDU_WORDS);
+    const arabic =
+      (joined.match(ARABIC_LETTERS) || []).length +
+      3 * count(words, ARABIC_WORDS);
     return out(urdu > arabic ? "Urdu" : "Arabic");
   }
 
   // Latin script: English vs Hinglish (Roman Hindi). Romanised other Indian
   // languages are left undecided rather than mistaken for English.
-  const hindi = count(words, HINGLISH_STRONG, 1.5) + count(words, HINGLISH_WEAK, 0.5);
+  const hindi =
+    count(words, HINGLISH_STRONG, 1.5) + count(words, HINGLISH_WEAK, 0.5);
   const english = count(words, ENGLISH);
   const other = count(words, ROMAN_OTHER);
   if (other >= 1 && other >= hindi && other >= english) return out(null, false);
@@ -240,6 +270,7 @@ const REQUEST_FILLER = set(`
   സംസാരിക്കൂ സംസാരിക്കുക പറയൂ ദയവായി ഭാഷ മാത്രം
   વાત કરો બોલો કૃપા કરીને જવાબ ભાષા ફક્ત
   ਗੱਲ ਕਰੋ ਬੋਲੋ ਜਵਾਬ ਦਿਓ ਕਿਰਪਾ ਕਰਕੇ ਭਾਸ਼ਾ ਸਿਰਫ਼ ਵਿੱਚ
+  пожалуйста давайте давай на по языке язык только можно мне хочу говорите говори общайтесь отвечайте отвечай переключитесь
 `);
 
 // Verbs that turn "<language>" into a request when they sit next to it.
@@ -257,12 +288,13 @@ const REQUEST_VERB = set(`
   സംസാരിക്കൂ സംസാരിക്കുക മറുപടി എഴുതൂ
   વાત બોલો જવાબ લખો
   ਗੱਲ ਬੋਲੋ ਜਵਾਬ ਲਿਖੋ
+  говорите говори говорить общайтесь общаться отвечайте отвечай писать пишите напишите переключитесь
 `);
 
 // Clear negations near a language name ("I don't understand Hindi", "Hindi nahi aati").
 const NEGATION = set(`
   not dont don't doesnt doesn't cannot can't cant nahi nahin nhi mat without never nor
-  नहीं नही मत नाही नको نہیں نهیں ليس مش নয় இல்லை வேண்டாம் లేదు వద్దు ಇಲ್ಲ ಬೇಡ ഇല്ല വേണ്ട નહીં ਨਹੀਂ
+  नहीं नही मत नाही नको نہیں نهیں ليس مش নয় இல்லை வேண்டாம் లేదు వద్దు ಇಲ್ಲ ಬೇಡ ഇല്ല വേണ്ട નહીં ਨਹੀਂ не нет
 `);
 // Short "no" words count only right before the name ("no Hindi"), never across
 // punctuation ("No, Hindi please" is a choice of Hindi) or as a tag ("Hindi mein bolo na").
@@ -275,9 +307,16 @@ const MATCHERS = LANGUAGES.map((l) => ({
   name: l.name,
   patterns: l.aliases.map((alias) => {
     const latin = /^[a-z\s-]+$/i.test(alias);
-    if (latin) return new RegExp(`(^|[^\\p{L}\\p{M}])(${escapeRe(alias).replace(/\\?[\s-]+/g, "[\\s-]+")})(?![\\p{L}\\p{M}])`, "giu");
+    if (latin)
+      return new RegExp(
+        `(^|[^\\p{L}\\p{M}])(${escapeRe(alias).replace(/\\?[\s-]+/g, "[\\s-]+")})(?![\\p{L}\\p{M}])`,
+        "giu",
+      );
     const stem = alias.replace(/[्্੍્்్್്ംാ]$/u, "");
-    return new RegExp(`(^|[^\\p{L}\\p{M}])(${escapeRe(stem)}[\\p{L}\\p{M}]*)`, "giu");
+    return new RegExp(
+      `(^|[^\\p{L}\\p{M}])(${escapeRe(stem)}[\\p{L}\\p{M}]*)`,
+      "giu",
+    );
   }),
 }));
 
@@ -291,7 +330,12 @@ function languageMentions(text) {
       let hit;
       while ((hit = re.exec(t))) {
         const start = hit.index + hit[1].length;
-        found.push({ language: m.name, start, end: start + hit[2].length, word: hit[2] });
+        found.push({
+          language: m.name,
+          start,
+          end: start + hit[2].length,
+          word: hit[2],
+        });
         if (re.lastIndex === hit.index) re.lastIndex += 1;
       }
     }
@@ -316,10 +360,18 @@ function wordsAround(text, mention, before = 3, after = 3) {
   const t = String(text);
   const leftText = t.slice(0, mention.start);
   let cut = -1;
-  for (let i = leftText.length - 1; i >= 0; i -= 1) if (CLAUSE_END.test(leftText[i])) { cut = i; break; }
+  for (let i = leftText.length - 1; i >= 0; i -= 1)
+    if (CLAUSE_END.test(leftText[i])) {
+      cut = i;
+      break;
+    }
   const rightText = t.slice(mention.end);
   let stop = rightText.length;
-  for (let i = 0; i < rightText.length; i += 1) if (CLAUSE_END.test(rightText[i])) { stop = i; break; }
+  for (let i = 0; i < rightText.length; i += 1)
+    if (CLAUSE_END.test(rightText[i])) {
+      stop = i;
+      break;
+    }
   const left = tokens(leftText.slice(cut + 1)).slice(-before);
   const right = tokens(rightText.slice(0, stop)).slice(0, after);
   return { left, right };
@@ -327,8 +379,12 @@ function wordsAround(text, mention, before = 3, after = 3) {
 
 function negated(text, mention) {
   const { left, right } = wordsAround(text, mention, 3, 3);
-  if (left.some((w) => NEGATION.has(w)) || right.some((w) => NEGATION.has(w))) return true;
-  const before = String(text).slice(Math.max(0, mention.start - 25), mention.start);
+  if (left.some((w) => NEGATION.has(w)) || right.some((w) => NEGATION.has(w)))
+    return true;
+  const before = String(text).slice(
+    Math.max(0, mention.start - 25),
+    mention.start,
+  );
   return NEGATION_PHRASE.test(before) || SOFT_NEGATION_BEFORE.test(before);
 }
 
@@ -351,15 +407,21 @@ function parseLanguageRequest(text) {
 
   // 1) The whole message is just the language (+ filler words).
   let rest = raw;
-  for (const m of [...mentions].sort((a, b) => b.start - a.start)) rest = rest.slice(0, m.start) + " " + rest.slice(m.end);
-  const leftover = tokens(rest).filter((w) => !REQUEST_FILLER.has(w) && !NEGATION.has(w));
+  for (const m of [...mentions].sort((a, b) => b.start - a.start))
+    rest = rest.slice(0, m.start) + " " + rest.slice(m.end);
+  const leftover = tokens(rest).filter(
+    (w) => !REQUEST_FILLER.has(w) && !NEGATION.has(w),
+  );
   const distinct = [...new Set(positive.map((m) => m.language))];
   if (leftover.length === 0 && distinct.length === 1) return distinct[0];
 
   // 2) A request verb right next to the language name.
   const requested = positive.filter((m) => {
     const { left, right } = wordsAround(raw, m, 4, 4);
-    return left.some((w) => REQUEST_VERB.has(w)) || right.some((w) => REQUEST_VERB.has(w));
+    return (
+      left.some((w) => REQUEST_VERB.has(w)) ||
+      right.some((w) => REQUEST_VERB.has(w))
+    );
   });
   const choice = [...new Set(requested.map((m) => m.language))];
   return choice.length === 1 ? choice[0] : null;
@@ -379,6 +441,7 @@ const YES_WORDS = set(`
   അതെ ശരി തീർച്ചയായും
   હા બરાબર ચોક્કસ
   ਹਾਂ ਠੀਕ ਜ਼ਰੂਰ
+  да ага угу конечно хорошо ладно окей подтверждаю согласен приеду буду
 `);
 const NO_WORDS = set(`
   no nope nah n cancel nahi nahin nhi na
@@ -391,6 +454,7 @@ const NO_WORDS = set(`
   ഇല്ല വേണ്ട
   ના નહીં
   ਨਹੀਂ ਨਾ
+  нет неа не отмена
 `);
 
 function firstWord(text) {
@@ -399,7 +463,9 @@ function firstWord(text) {
 
 /** Short reply that starts with a yes word in any supported language. */
 function startsWithYes(text) {
-  return YES_WORDS.has(firstWord(text)) || /^\s*(👍|✅|👌)/u.test(String(text || ""));
+  return (
+    YES_WORDS.has(firstWord(text)) || /^\s*(👍|✅|👌)/u.test(String(text || ""))
+  );
 }
 
 /** Short reply that starts with a no word in any supported language. */

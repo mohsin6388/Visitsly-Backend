@@ -9,7 +9,7 @@
  * This module decides — from plain text, no LLM — whether the customer just answered the bot's
  * "which day / time?" (or "would you like a site visit?") question, or asked for a visit on a day
  * themselves, and extracts the day and time. Supported: English, Hinglish, Hindi, Urdu, Arabic,
- * Bangla, Marathi, Gujarati, Punjabi, Tamil, Telugu, Kannada, Malayalam.
+ * Bangla, Marathi, Gujarati, Punjabi, Tamil, Telugu, Kannada, Malayalam, Russian.
  */
 
 /* ------------------------------------------------------------------ */
@@ -28,23 +28,34 @@ function words(list) {
     .filter(Boolean)
     .map((w) => {
       const stem = w.endsWith("*");
-      const body = (stem ? w.slice(0, -1) : w).normalize("NFC").replace(/_/g, " ").replace(/[.?+()[\]{}|^$\\]/g, "\\$&");
+      const body = (stem ? w.slice(0, -1) : w)
+        .normalize("NFC")
+        .replace(/_/g, " ")
+        .replace(/[.?+()[\]{}|^$\\]/g, "\\$&");
       return stem ? body : `${body}(?!${L})`;
     });
   return new RegExp(`(?<!${L})(?:${parts.join("|")})`, "iu");
 }
 
 /** Native digits (Devanagari, Bengali, Gurmukhi, Gujarati, Tamil, Telugu, Kannada, Malayalam, Arabic-Indic) → 0-9. */
-const DIGIT_ZEROS = [0x0966, 0x09e6, 0x0a66, 0x0ae6, 0x0be6, 0x0c66, 0x0ce6, 0x0d66, 0x0660, 0x06f0];
+const DIGIT_ZEROS = [
+  0x0966, 0x09e6, 0x0a66, 0x0ae6, 0x0be6, 0x0c66, 0x0ce6, 0x0d66, 0x0660,
+  0x06f0,
+];
 function normalizeDigits(text) {
-  return String(text || "").replace(/[०-९০-৯੦-੯૦-૯௦-௯౦-౯೦-೯൦-൯٠-٩۰-۹]/g, (ch) => {
-    const code = ch.charCodeAt(0);
-    const zero = DIGIT_ZEROS.find((z) => code >= z && code <= z + 9);
-    return String(code - zero);
-  });
+  return String(text || "").replace(
+    /[०-९০-৯੦-੯૦-૯௦-௯౦-౯೦-೯൦-൯٠-٩۰-۹]/g,
+    (ch) => {
+      const code = ch.charCodeAt(0);
+      const zero = DIGIT_ZEROS.find((z) => code >= z && code <= z + 9);
+      return String(code - zero);
+    },
+  );
 }
 
-function pad(n) { return String(n).padStart(2, "0"); }
+function pad(n) {
+  return String(n).padStart(2, "0");
+}
 
 /** IST calendar date (YYYY-MM-DD) `offset` days from today. */
 function istDate(offset = 0, now = Date.now()) {
@@ -64,6 +75,7 @@ const DAY_AFTER = words(`
   परसों परसो परवा پرسوں بعد_بكرة بعد_بكره بعد_بكرا بعد_غد بعد_غدا
   পরশু পরশুদিন પરમદિવસે પરમ_દિવસે પરમ ਪਰਸੋਂ ਪਰਸੋਂ
   நாளை_மறுநாள்* நாளைமறுநாள்* ఎల్లుండి* ನಾಡಿದ್ದು* മറ്റന്നാൾ*
+  послезавтра
 `);
 const TOMORROW = words(`
   kal kl kaal tomorrow tmrw tmr tommorow tomorow tomarrow udya udyaa kale kaale kalle
@@ -71,29 +83,31 @@ const TOMORROW = words(`
   कल उद्या کل کل_کو بكرة بكره بكرا غدا غداً الغد باكر
   কাল কালকে আগামীকাল কালকে કાલે કાલ ਕੱਲ੍ਹ ਕੱਲ ਕਲ੍ਹ
   நாளை* రేపు* ನಾಳೆ* നാളെ*
+  завтра
 `);
 const TODAY = words(`
   aaj aj today aaje tonight ivattu indru innaiku eeroju ivala innu
   आज آج اليوم الليلة আজ আজকে આજે આજ ਅੱਜ
   இன்று* இன்னைக்கு* ఈరోజు* ఇవాళ* ಇಂದು* ಇವತ್ತು* ഇന്ന്*
+  сегодня
 `);
 
 /** Weekday names in every language (Roman + native script). Index = JS getDay(). */
 const WEEKDAYS = [
   words(`sunday sun ravivar ravivaar raviwar itwar itvaar etwar aitvar aitwar robibar
-    रविवार इतवार اتوار الأحد الاحد احد রবিবার રવિવાર ਐਤਵਾਰ ஞாயிற* ஞாயிறு* ఆదివారం* ಭಾನುವಾರ* ഞായറാഴ്ച* ഞായർ*`),
+    रविवार इतवार اتوار الأحد الاحد احد রবিবার રવિવાર ਐਤਵਾਰ ஞாயிற* ஞாயிறு* ఆదివారం* ಭಾನುವಾರ* ഞായറാഴ്ച* ഞായർ* воскресень*`),
   words(`monday mon somvar somvaar somwar shombar
-    सोमवार پیر_کو سوموار الإثنين الاثنين اثنين সোমবার સોમવાર ਸੋਮਵਾਰ திங்கட்கிழமை* திங்கள்கிழமை* సోమవారం* ಸೋಮವಾರ* തിങ്കളാഴ്ച* തിങ്കൾ*`),
+    सोमवार پیر_کو سوموار الإثنين الاثنين اثنين সোমবার સોમવાર ਸੋਮਵਾਰ திங்கட்கிழமை* திங்கள்கிழமை* సోమవారం* ಸೋಮವಾರ* തിങ്കളാഴ്ച* തിങ്കൾ* понедельник*`),
   words(`tuesday tue tues mangalvar mangalvaar mangalwar mongolbar
-    मंगलवार मंगळवार منگل الثلاثاء ثلاثاء মঙ্গলবার મંગળવાર ਮੰਗਲਵਾਰ செவ்வாய்க்கிழமை* செவ்வாய்* మంగళవారం* ಮಂಗಳವಾರ* ചൊവ്വാഴ്ച* ചൊവ്വ*`),
+    मंगलवार मंगळवार منگل الثلاثاء ثلاثاء মঙ্গলবার મંગળવાર ਮੰਗਲਵਾਰ செவ்வாய்க்கிழமை* செவ்வாய்* మంగళవారం* ಮಂಗಳವಾರ* ചൊവ്വാഴ്ച* ചൊവ്വ* вторник*`),
   words(`wednesday wed budhvar budhvaar budhwar budhbar
-    बुधवार بدھ الأربعاء الاربعاء اربعاء বুধবার બુધવાર ਬੁੱਧਵਾਰ ਬੁਧਵਾਰ புதன்கிழமை* புதன்* బుధవారం* ಬುಧವಾರ* ബുധനാഴ്ച* ബുധൻ*`),
+    बुधवार بدھ الأربعاء الاربعاء اربعاء বুধবার બુધવાર ਬੁੱਧਵਾਰ ਬੁਧਵਾਰ புதன்கிழமை* புதன்* బుధవారం* ಬುಧವಾರ* ബുധനാഴ്ച* ബുധൻ* среда среду среды`),
   words(`thursday thu thur thurs guruvar guruvaar guruwar veervar veerwar brihaspativar brihospotibar
-    गुरुवार बृहस्पतिवार جمعرات الخميس خميس বৃহস্পতিবার ગુરુવાર ਵੀਰਵਾਰ வியாழக்கிழமை* வியாழன்* గురువారం* ಗುರುವಾರ* വ്യാഴാഴ്ച* വ്യാഴം*`),
+    गुरुवार बृहस्पतिवार جمعرات الخميس خميس বৃহস্পতিবার ગુરુવાર ਵੀਰਵਾਰ வியாழக்கிழமை* வியாழன்* గురువారం* ಗುರುವಾರ* വ്യാഴാഴ്ച* വ്യാഴം* четверг*`),
   words(`friday fri shukravar shukravaar shukrawar jumma jumah shukrobar
-    शुक्रवार جمعہ جمعے الجمعة جمعة শুক্রবার શુક્રવાર ਸ਼ੁੱਕਰਵਾਰ ਸ਼ੁਕਰਵਾਰ வெள்ளிக்கிழமை* வெள்ளி* శుక్రవారం* ಶುಕ್ರವಾರ* വെള്ളിയാഴ്ച* വെള്ളി*`),
+    शुक्रवार جمعہ جمعے الجمعة جمعة শুক্রবার શુક્રવાર ਸ਼ੁੱਕਰਵਾਰ ਸ਼ੁਕਰਵਾਰ வெள்ளிக்கிழமை* வெள்ளி* శుక్రవారం* ಶುಕ್ರವಾರ* വെള്ളിയാഴ്ച* വെള്ളി* пятниц*`),
   words(`saturday sat shanivar shanivaar shaniwar shonibar
-    शनिवार ہفتے_کو ہفتہ_کو سنیچر السبت سبت শনিবার શનિવાર ਸ਼ਨੀਵਾਰ சனிக்கிழமை* சனி* శనివారం* ಶನಿವಾರ* ശനിയാഴ്ച* ശനി*`),
+    शनिवार ہفتے_کو ہفتہ_کو سنیچر السبت سبت শনিবার શનિવાર ਸ਼ਨੀਵਾਰ சனிக்கிழமை* சனி* శనివారం* ಶನಿವಾರ* ശനിയാഴ്ച* ശനി* суббот*`),
 ];
 
 /* ------------------------------------------------------------------ */
@@ -103,21 +117,30 @@ const MORNING = words(`
   subah subha subhah morning savere savare sakali sakaal* sokal* kaalai* kalai udayam poddhuna poddun beligge raavile ravile
   सुबह सकाळी सकाळ صبح الصباح صباحا صباحاً الصبح সকাল* સવારે સવાર ਸਵੇਰੇ ਸਵੇਰ
   காலை* ఉదయం* పొద్దున* ಬೆಳಿಗ್ಗೆ* ಬೆಳಗ್ಗೆ* രാവിലെ*
+  утр*
 `);
 const AFTERNOON = words(`
   dopahar dophar dupahar afternoon noon dupur* dupari bapore madhyam madhyanam madhyahna uchakku
   दोपहर दुपारी دوپہر الظهر ظهرا ظهراً দুপুর* બપોરે બપોર ਦੁਪਹਿਰ
   மதியம்* మధ్యాహ్నం* ಮಧ್ಯಾಹ್ನ* ഉച്ച*
+  днём днем дня обед* полдень
 `);
 const EVENING = words(`
   shaam sham evening sanjh sondhya* bikel* sandhyakali saanje sanje maalai* sayantram vaikunneram vaikittu night raat
   शाम संध्याकाळी संध्याकाळ रात شام رات مساء مساءً المساء العصر الليل সন্ধ্যা* বিকেল* બપોર_પછી સાંજે સાંજ ਸ਼ਾਮ ਰਾਤ
   மாலை* சாயங்காலம்* సాయంత్రం* ಸಂಜೆ* വൈകുന്നേരം* വൈകിട്ട്*
+  вечер* ночью ночи ночь
 `);
 
 /* "11 baje", "11 बजे", "11 மணிக்கு", "11টায়", "الساعة 11", "11:30", "11 am" … */
-const TIME_UNIT_AFTER = new RegExp("(?<!\\d)(\\d{1,2})(?:[:.](\\d{2}))?\\s*(am|a\\.m\\.|pm|p\\.m\\.|baje|bje|baj|o'?clock|बजे|बजकर|वाजता|वाजे|بجے|টায়|টার|টা|বাজে|વાગ્યે|વાગે|ਵਜੇ|மணிக்கு|மணி|గంటలకు|గంటకు|గంటల|ಗಂಟೆಗೆ|ಗಂಟೆ|മണിക്ക്|മണി)".normalize("NFC"), "iu");
-const TIME_UNIT_BEFORE = /(?:الساعة|الساعه|ساعة|at)\s*(\d{1,2})(?:[:.](\d{2}))?/iu;
+const TIME_UNIT_AFTER = new RegExp(
+  "(?<!\\d)(\\d{1,2})(?:[:.](\\d{2}))?\\s*(am|a\\.m\\.|pm|p\\.m\\.|baje|bje|baj|o'?clock|बजे|बजकर|वाजता|वाजे|بجے|টায়|টার|টা|বাজে|વાગ્યે|વાગે|ਵਜੇ|மணிக்கு|மணி|గంటలకు|గంటకు|గంటల|ಗಂಟೆಗೆ|ಗಂಟೆ|മണിക്ക്|മണി|утра|дня|вечера|ночи|час(?:ов|а)?)".normalize(
+    "NFC",
+  ),
+  "iu",
+);
+const TIME_UNIT_BEFORE =
+  /(?:الساعة|الساعه|ساعة|at)\s*(\d{1,2})(?:[:.](\d{2}))?/iu;
 const TIME_CLOCK = /(?<![\d.])(\d{1,2}):(\d{2})(?!\d)/;
 
 /** { date, time } picked out of a customer message (either may be null). */
@@ -141,7 +164,8 @@ function parseWhen(text, now = Date.now()) {
   const afternoon = !morning && AFTERNOON.test(t);
   const evening = !morning && !afternoon && EVENING.test(t);
   let time = null;
-  const m = TIME_UNIT_AFTER.exec(t) || TIME_UNIT_BEFORE.exec(t) || TIME_CLOCK.exec(t);
+  const m =
+    TIME_UNIT_AFTER.exec(t) || TIME_UNIT_BEFORE.exec(t) || TIME_CLOCK.exec(t);
   if (m) {
     let h = Number(m[1]);
     const min = m[2] ? Number(m[2]) : 0;
@@ -166,7 +190,8 @@ function parseWhen(text, now = Date.now()) {
 /* What the bot asked / what the customer said                          */
 /* ------------------------------------------------------------------ */
 // The bot asked for a day / time (in the chat language).
-const ASKED_WHEN_LATIN = /(kaunsa din|kaun sa din|konsa din|kis din|kab aa|which day|what day|what time|which time|din aur time|day and time|date aur time|date and time|kitne baje|kab tak|convenient time|suit(s)? you)/i;
+const ASKED_WHEN_LATIN =
+  /(kaunsa din|kaun sa din|konsa din|kis din|kab aa|which day|what day|what time|which time|din aur time|day and time|date aur time|date and time|kitne baje|kab tak|convenient time|suit(s)? you)/i;
 const ASKED_WHEN_NATIVE = words(`
   कौन_सा_दिन* कौनसा_दिन* किस_दिन* कितने_बजे* दिन_और_समय* समय*
   کون_سا_دن* کس_دن* کب* وقت* کتنے_بجے*
@@ -179,6 +204,7 @@ const ASKED_WHEN_NATIVE = words(`
   ఏ_రోజు* ఎప్పుడు* సమయం* సమయానికి*
   ಯಾವ_ದಿನ* ಯಾವಾಗ* ಸಮಯ*
   ഏത്_ദിവസ* എപ്പോൾ* സമയ*
+  какой_день* в_какой_день* когда* во_сколько* какое_время*
 `);
 // "Site visit" in any language.
 const VISIT_WORDS = words(`
@@ -193,13 +219,16 @@ const VISIT_WORDS = words(`
   విజిట్* సైట్* సందర్శ* చూడటానికి*
   ವಿಸಿಟ್* ಸೈಟ್* ಭೇಟಿ* ನೋಡಲು*
   വിസിറ്റ്* സൈറ്റ്* സന്ദർശ* കാണാൻ*
+  просмотр* визит* осмотр* приед* приех* посмотреть_квартир* посмотреть_объект*
 `);
 // A clear "no / not now / cancel" in any language.
-const NEGATIVE_LATIN = /\b(nahi|nahin|nhi|no|not now|not interested|cancel|mat|busy|later|baad mein|baad me|nako|nathi|illa|vendam|ledu|vaddu|beda|venda)\b/i;
+const NEGATIVE_LATIN =
+  /\b(nahi|nahin|nhi|no|not now|not interested|cancel|mat|busy|later|baad mein|baad me|nako|nathi|illa|vendam|ledu|vaddu|beda|venda)\b/i;
 const NEGATIVE_NATIVE = words(`
   नहीं नही मत नाही नको بعد_میں نہیں لا مش ليس لاحقا لاحقاً إلغاء الغاء
   না নাহ બાદમાં નહીં નથી ਨਹੀਂ
   இல்லை* வேண்டாம்* లేదు* వద్దు* ಇಲ್ಲ* ಬೇಡ* ഇല്ല* വേണ്ട*
+  нет не_хочу не_интересно отмена отмени позже занят*
 `);
 const QUESTION = /[?？؟]/;
 
@@ -212,7 +241,9 @@ function mentionsVisit(text) {
 }
 function askedWhen(text) {
   const t = String(text || "").normalize("NFC");
-  return ASKED_WHEN_LATIN.test(t) || (QUESTION.test(t) && ASKED_WHEN_NATIVE.test(t));
+  return (
+    ASKED_WHEN_LATIN.test(t) || (QUESTION.test(t) && ASKED_WHEN_NATIVE.test(t))
+  );
 }
 function invitedToVisit(text) {
   const t = String(text || "");
@@ -226,8 +257,13 @@ function invitedToVisit(text) {
  * @param {string} p.messageType     WhatsApp message type
  * @returns {null | {date: string|null, time: string|null, reason: string}}
  */
-function inferVisitFromChat({ recentMessages = [], currentMessage = "", messageType = "text" } = {}) {
-  if (["image", "video", "audio", "document", "sticker"].includes(messageType)) return null;
+function inferVisitFromChat({
+  recentMessages = [],
+  currentMessage = "",
+  messageType = "text",
+} = {}) {
+  if (["image", "video", "audio", "document", "sticker"].includes(messageType))
+    return null;
   const text = String(currentMessage || "").trim();
   if (!text || text.length > 200 || isNegative(text)) return null;
 
@@ -235,10 +271,13 @@ function inferVisitFromChat({ recentMessages = [], currentMessage = "", messageT
   if (!date) return null; // a visit is booked only with a real day — a bare "haan" moves to the day/time question
 
   // 1) The customer asked for a visit on a day themselves ("நாளை சைட் விசிட்", "visit kal karenge").
-  if (mentionsVisit(text)) return { date, time, reason: "asked_visit_with_day" };
+  if (mentionsVisit(text))
+    return { date, time, reason: "asked_visit_with_day" };
 
   // 2) The bot asked "which day / time?" (or invited them for a visit) and the customer named a day.
-  const prev = [...recentMessages].reverse().find((m) => m.direction === "outbound");
+  const prev = [...recentMessages]
+    .reverse()
+    .find((m) => m.direction === "outbound");
   const prevText = String(prev?.text || "");
   if (prevText && (askedWhen(prevText) || invitedToVisit(prevText))) {
     return { date, time, reason: "answered_day_time" };
@@ -246,4 +285,10 @@ function inferVisitFromChat({ recentMessages = [], currentMessage = "", messageT
   return null;
 }
 
-module.exports = { inferVisitFromChat, parseWhen, mentionsVisit, isNegative, normalizeDigits };
+module.exports = {
+  inferVisitFromChat,
+  parseWhen,
+  mentionsVisit,
+  isNegative,
+  normalizeDigits,
+};

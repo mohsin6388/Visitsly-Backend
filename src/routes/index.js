@@ -22,6 +22,7 @@ router.use('/audit-logs', require('./auditLogRoutes'));
 
 // ---- SaaS ----
 router.use('/org', require('./orgRoutes'));
+router.use('/support', require('./supportRoutes'));
 router.use('/billing', require('./billingRoutes'));
 router.use('/admin-auth', require('./adminAuthRoutes'));
 router.use('/inbound', require('./inboundRoutes'));

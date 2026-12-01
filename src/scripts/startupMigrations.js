@@ -13,7 +13,16 @@ const MIGRATIONS = [
     // WhatsApp confirmation is always on; clients can switch AI calling off.
     async run() {
       const Settings = require("../models/Settings");
-      const res = await Settings.updateMany({}, { $set: { "visitConfirm.enabled": true, "visitConfirm.callEnabled": true, "visitConfirm.mode": "call_first" } });
+      const res = await Settings.updateMany(
+        {},
+        {
+          $set: {
+            "visitConfirm.enabled": true,
+            "visitConfirm.callEnabled": true,
+            "visitConfirm.mode": "call_first",
+          },
+        },
+      );
       return { modified: res.modifiedCount };
     },
   },
@@ -24,13 +33,30 @@ const MIGRATIONS = [
     async run() {
       const Settings = require("../models/Settings");
       const Organization = require("../models/Organization");
-      const a = await Settings.updateMany({ "visitConfirm.callDelayMinutes": 30 }, { $set: { "visitConfirm.callDelayMinutes": 1 } });
-      const b = await Settings.updateMany({ "visitConfirm.callEnabled": { $exists: false } }, { $set: { "visitConfirm.callEnabled": true } });
+      const a = await Settings.updateMany(
+        { "visitConfirm.callDelayMinutes": 30 },
+        { $set: { "visitConfirm.callDelayMinutes": 1 } },
+      );
+      const b = await Settings.updateMany(
+        { "visitConfirm.callEnabled": { $exists: false } },
+        { $set: { "visitConfirm.callEnabled": true } },
+      );
       const c = await Organization.collection.updateMany(
         { "voice.provider": { $ne: "plivo" } },
-        { $set: { "voice.provider": "plivo" }, $unset: { "voice.apiKeyEncrypted": "", "voice.agentId": "", "voice.fromNumber": "" } },
+        {
+          $set: { "voice.provider": "plivo" },
+          $unset: {
+            "voice.apiKeyEncrypted": "",
+            "voice.agentId": "",
+            "voice.fromNumber": "",
+          },
+        },
       );
-      return { delay: a.modifiedCount, toggle: b.modifiedCount, orgs: c.modifiedCount };
+      return {
+        delay: a.modifiedCount,
+        toggle: b.modifiedCount,
+        orgs: c.modifiedCount,
+      };
     },
   },
   {
@@ -39,9 +65,14 @@ const MIGRATIONS = [
     async run() {
       const col = mongoose.connection.collection("razorpayplans");
       const indexes = await col.indexes().catch(() => []);
-      const old = indexes.find((i) => i.name === "code_1_cycle_1_amountPaise_1");
+      const old = indexes.find(
+        (i) => i.name === "code_1_cycle_1_amountPaise_1",
+      );
       if (old) await col.dropIndex(old.name);
-      await col.updateMany({ currency: { $exists: false } }, { $set: { currency: "INR" } });
+      await col.updateMany(
+        { currency: { $exists: false } },
+        { $set: { currency: "INR" } },
+      );
       return { dropped: Boolean(old) };
     },
   },
@@ -52,7 +83,10 @@ const MIGRATIONS = [
     async run() {
       const Settings = require("../models/Settings");
       const res = await Settings.updateMany(
-        { "followUp.mode": "manual", "followUp.messages.0": { $exists: false } },
+        {
+          "followUp.mode": "manual",
+          "followUp.messages.0": { $exists: false },
+        },
         { $set: { "followUp.mode": "auto" } },
       );
       return { modified: res.modifiedCount };
@@ -65,12 +99,21 @@ const MIGRATIONS = [
       const Conversation = require("../models/Conversation");
       const Message = require("../models/Message");
       let done = 0;
-      const cursor = Conversation.find({ lastMessageAt: { $ne: null }, $or: [{ lastMessagePreview: "" }, { lastMessagePreview: { $exists: false } }] })
+      const cursor = Conversation.find({
+        lastMessageAt: { $ne: null },
+        $or: [
+          { lastMessagePreview: "" },
+          { lastMessagePreview: { $exists: false } },
+        ],
+      })
         .select("_id")
         .lean()
         .cursor();
       for await (const c of cursor) {
-        const last = await Message.findOne({ conversationId: c._id }).sort({ timestamp: -1 }).select("text type media direction sender timestamp").lean();
+        const last = await Message.findOne({ conversationId: c._id })
+          .sort({ timestamp: -1 })
+          .select("text type media direction sender timestamp")
+          .lean();
         if (!last) continue;
         await Conversation.updateOne(
           { _id: c._id },
@@ -79,7 +122,9 @@ const MIGRATIONS = [
               lastMessagePreview: Message.previewOf(last),
               lastMessageDirection: last.direction,
               lastMessageSender: last.sender,
-              ...(last.direction === "outbound" ? { lastOutboundAt: last.timestamp } : {}),
+              ...(last.direction === "outbound"
+                ? { lastOutboundAt: last.timestamp }
+                : {}),
             },
           },
         );
@@ -114,13 +159,19 @@ const MIGRATIONS = [
         let via = "settings";
         if (!name && org.whatsapp?.connectedVia === "env") {
           name = process.env.META_WHATSAPP_OPENING_TEMPLATE_NAME || null;
-          language = process.env.META_WHATSAPP_OPENING_TEMPLATE_LANGUAGE || "en_US";
+          language =
+            process.env.META_WHATSAPP_OPENING_TEMPLATE_LANGUAGE || "en_US";
           via = "env";
         }
         if (!name) continue;
         await orgs.updateOne(
           { _id: org._id },
-          { $set: { "whatsapp.openingTemplateName": name, "whatsapp.openingTemplateLanguage": language || "en_US" } },
+          {
+            $set: {
+              "whatsapp.openingTemplateName": name,
+              "whatsapp.openingTemplateLanguage": language || "en_US",
+            },
+          },
         );
         if (via === "env") fromEnv += 1;
         else fromSettings += 1;
@@ -155,17 +206,33 @@ const MIGRATIONS = [
       const orgs = mongoose.connection.collection("organizations");
       const { envLimit, OLD_LIMITS, OLD_FEATURES } = grandfatherSnapshot();
       let updated = 0;
-      const cursor = orgs.find({ plan: { $in: ["starter", "growth", "builder", "enterprise"] } }).project({ plan: 1, limitOverrides: 1, featureOverrides: 1 });
+      const cursor = orgs
+        .find({ plan: { $in: ["starter", "growth", "builder", "enterprise"] } })
+        .project({ plan: 1, limitOverrides: 1, featureOverrides: 1 });
       for await (const org of cursor) {
         const old = OLD_LIMITS[org.plan];
         if (!old) continue;
         const limitOverrides = { ...(org.limitOverrides || {}) };
         for (const [key, value] of Object.entries(old)) {
-          if (Object.prototype.hasOwnProperty.call(limitOverrides, key) && limitOverrides[key] !== undefined && limitOverrides[key] !== "") continue;
-          limitOverrides[key] = envLimit(`${org.plan.toUpperCase()}_${ENV_SUFFIX[key]}`, value);
+          if (
+            Object.prototype.hasOwnProperty.call(limitOverrides, key) &&
+            limitOverrides[key] !== undefined &&
+            limitOverrides[key] !== ""
+          )
+            continue;
+          limitOverrides[key] = envLimit(
+            `${org.plan.toUpperCase()}_${ENV_SUFFIX[key]}`,
+            value,
+          );
         }
-        const featureOverrides = { ...OLD_FEATURES[org.plan], ...(org.featureOverrides || {}) };
-        await orgs.updateOne({ _id: org._id }, { $set: { limitOverrides, featureOverrides } });
+        const featureOverrides = {
+          ...OLD_FEATURES[org.plan],
+          ...(org.featureOverrides || {}),
+        };
+        await orgs.updateOne(
+          { _id: org._id },
+          { $set: { limitOverrides, featureOverrides } },
+        );
         updated += 1;
       }
       return { updated };
@@ -183,16 +250,43 @@ const MIGRATIONS = [
       const orgs = mongoose.connection.collection("organizations");
       let moved = 0;
       let kept = 0;
-      const cursor = orgs.find({ currency: { $nin: pricing.SUPPORTED_CURRENCIES } }).project({ country: 1, currency: 1, status: 1, razorpay: 1 });
+      const cursor = orgs
+        .find({ currency: { $nin: pricing.SUPPORTED_CURRENCIES } })
+        .project({ country: 1, currency: 1, status: 1, razorpay: 1 });
       for await (const org of cursor) {
         if (org.status === "active" && org.razorpay?.subscriptionId) {
           kept += 1;
           continue;
         }
-        await orgs.updateOne({ _id: org._id }, { $set: { currency: pricing.currencyForCountry(org.country || "IN") } });
+        await orgs.updateOne(
+          { _id: org._id },
+          {
+            $set: { currency: pricing.currencyForCountry(org.country || "IN") },
+          },
+        );
         moved += 1;
       }
       return { moved, keptWithLiveSubscription: kept };
+    },
+  },
+
+  {
+    id: "2026-11-market-ae-default-timezone",
+    // Sirf AE orgs jinka timezone kabhi set nahi hua -> Asia/Dubai. IN orgs untouched.
+    async run() {
+      const Organization = require("../models/Organization");
+      const res = await Organization.collection.updateMany(
+        {
+          country: { $regex: /^ae$/i },
+          $or: [
+            { timezone: { $exists: false } },
+            { timezone: null },
+            { timezone: "" },
+          ],
+        },
+        { $set: { timezone: "Asia/Dubai" } },
+      );
+      return { modified: res.modifiedCount };
     },
   },
 ];
@@ -214,15 +308,48 @@ function grandfatherSnapshot() {
     const raw = process.env[name];
     if (raw === undefined || String(raw).trim() === "") return fallback;
     const v = String(raw).trim().toLowerCase();
-    if (["unlimited", "none", "null", "infinite", "-1"].includes(v)) return null;
+    if (["unlimited", "none", "null", "infinite", "-1"].includes(v))
+      return null;
     const n = Number.parseInt(v, 10);
     return Number.isInteger(n) && n >= 0 ? n : fallback;
   }
   const OLD_LIMITS = {
-    starter: { users: 3, contacts: 5000, aiConversations: 1500, whatsappNumbers: 1, campaignsPerMonth: 30, bulkMessages: null, aiRepliesPerContact: null },
-    growth: { users: 8, contacts: 15000, aiConversations: 4000, whatsappNumbers: 1, campaignsPerMonth: null, bulkMessages: null, aiRepliesPerContact: null },
-    builder: { users: 20, contacts: 50000, aiConversations: 10000, whatsappNumbers: 2, campaignsPerMonth: null, bulkMessages: null, aiRepliesPerContact: null },
-    enterprise: { users: null, contacts: null, aiConversations: null, whatsappNumbers: null, campaignsPerMonth: null, bulkMessages: null, aiRepliesPerContact: null },
+    starter: {
+      users: 3,
+      contacts: 5000,
+      aiConversations: 1500,
+      whatsappNumbers: 1,
+      campaignsPerMonth: 30,
+      bulkMessages: null,
+      aiRepliesPerContact: null,
+    },
+    growth: {
+      users: 8,
+      contacts: 15000,
+      aiConversations: 4000,
+      whatsappNumbers: 1,
+      campaignsPerMonth: null,
+      bulkMessages: null,
+      aiRepliesPerContact: null,
+    },
+    builder: {
+      users: 20,
+      contacts: 50000,
+      aiConversations: 10000,
+      whatsappNumbers: 2,
+      campaignsPerMonth: null,
+      bulkMessages: null,
+      aiRepliesPerContact: null,
+    },
+    enterprise: {
+      users: null,
+      contacts: null,
+      aiConversations: null,
+      whatsappNumbers: null,
+      campaignsPerMonth: null,
+      bulkMessages: null,
+      aiRepliesPerContact: null,
+    },
   };
   // Before this release every plan could use these (nothing was enforced);
   // the Meta bill dashboard was already Growth+ only.
@@ -259,7 +386,9 @@ async function runStartupMigrations() {
         await col.insertOne({ _id: m.id, ranAt: new Date(), result });
         logger.info(`[migrate] ${m.id} done`, result);
       } catch (err) {
-        logger.error(`[migrate] ${m.id} failed (will retry next boot)`, { error: err.message });
+        logger.error(`[migrate] ${m.id} failed (will retry next boot)`, {
+          error: err.message,
+        });
       }
     }
   });

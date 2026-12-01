@@ -6,6 +6,7 @@ const mongoose = require("mongoose");
 const OutboundJob = require("../../models/OutboundJob");
 const Campaign = require("../../models/Campaign");
 const EmailSender = require("../../models/EmailSender");
+const orgTime = require("../../utils/time");
 
 const STATUSES = [
   "pending",
@@ -28,7 +29,7 @@ const oid = (id) => new mongoose.Types.ObjectId(String(id));
 /** Aaj ki date IST mein, 'YYYY-MM-DD' */
 function todayIST() {
   return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
+    timeZone: tz || "Asia/Kolkata",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -36,12 +37,15 @@ function todayIST() {
 }
 
 /** startDate + dayIndex din ka `sendTime` (IST) ek UTC Date ke roop mein */
-function runAtForDay(startDate, sendTime, dayIndex) {
+function runAtForDay(startDate, sendTime, dayIndex, tz) {
   const [y, m, d] = startDate.split("-").map(Number);
   const day = new Date(Date.UTC(y, m - 1, d + dayIndex))
     .toISOString()
     .slice(0, 10);
-  return new Date(`${day}T${sendTime}:00${IST_OFFSET}`);
+  const offset = tz
+    ? orgTime.offsetString(tz, Date.parse(`${day}T${sendTime}:00Z`))
+    : IST_OFFSET;
+  return new Date(`${day}T${sendTime}:00${offset}`);
 }
 
 /* ------------------------------------------------------------------ */
@@ -155,7 +159,11 @@ async function enqueueLeads({ ownerId, leadIds, batchId }) {
   const now = new Date();
   const Lead = require("../../models/Lead");
   const snapshot = new Map(
-    (await Lead.find({ _id: { $in: leadIds } }).select("name phone email").lean()).map((l) => [String(l._id), l]),
+    (
+      await Lead.find({ _id: { $in: leadIds } })
+        .select("name phone email")
+        .lean()
+    ).map((l) => [String(l._id), l]),
   );
   const docs = leadIds
     .filter((leadId) => !activeSet.has(String(leadId)))
@@ -192,7 +200,7 @@ async function enqueueLeads({ ownerId, leadIds, batchId }) {
  * Lead #i ka din = floor(i / dailyLimit). Us din ke `sendTime` par uske jobs
  * "due" ho jate hain; worker ek-ek karke bhejta hai (WhatsApp pehle, phir Email).
  */
-async function scheduleCampaignJobs({ campaign, leads }) {
+async function scheduleCampaignJobs({ campaign, leads, tz }) {
   const now = new Date();
   const perDay = campaign.dailyLimit > 0 ? campaign.dailyLimit : 0;
   const wantWa = campaign.channels.whatsapp;
@@ -207,13 +215,19 @@ async function scheduleCampaignJobs({ campaign, leads }) {
 
   let eligibleIndex = 0;
   leads.forEach((lead) => {
-    const hasSelectedChannel = (wantWa && lead.hasPhone) || (wantEmail && lead.hasEmail);
+    const hasSelectedChannel =
+      (wantWa && lead.hasPhone) || (wantEmail && lead.hasEmail);
     if (!hasSelectedChannel) return; // still imported into CRM; never schedule an empty channel job
 
     const dayIndex = perDay ? Math.floor(eligibleIndex / perDay) : 0;
     const runAt = perDay
       ? (() => {
-          const scheduled = runAtForDay(campaign.startDate, campaign.sendTime, dayIndex);
+          const scheduled = runAtForDay(
+            campaign.startDate,
+            campaign.sendTime,
+            dayIndex,
+            tz,
+          );
           return scheduled < now ? now : scheduled;
         })()
       : now;
@@ -252,41 +266,54 @@ async function scheduleCampaignJobs({ campaign, leads }) {
   // between these two writes; outboundJobId is unique/idempotent.
   const insertedJobs = [];
   for (let i = 0; i < docs.length; i += INSERT_CHUNK) {
-    const insertedChunk = await OutboundJob.insertMany(docs.slice(i, i + INSERT_CHUNK), { ordered: false });
+    const insertedChunk = await OutboundJob.insertMany(
+      docs.slice(i, i + INSERT_CHUNK),
+      { ordered: false },
+    );
     insertedJobs.push(...insertedChunk);
   }
 
   if (wantEmail && insertedJobs.length) {
-    const emailAccount = await EmailSender.findOne({ ownerId: campaign.ownerId || insertedJobs[0].ownerId }).lean();
+    const emailAccount = await EmailSender.findOne({
+      ownerId: campaign.ownerId || insertedJobs[0].ownerId,
+    }).lean();
     const leadsById = new Map(leads.map((lead) => [String(lead._id), lead]));
-    const trackerDocs = insertedJobs.filter((job) => job.channel === "email").map((job) => {
-      const lead = leadsById.get(String(job.leadId));
-      const message = new EmailMessage({
-        ownerId: job.ownerId,
-        leadId: job.leadId,
-        campaignId: job.campaignId,
-        outboundJobId: job._id,
-        direction: "outbound",
-        kind: "campaign",
-        trackingId: randomUUID().replace(/-/g, ""),
-        from: emailAccount?.email || "",
-        to: lead?.email || "",
-        subject: campaign.email?.subject || "",
-        text: campaign.email?.body || "",
-        status: "queued",
-        replyStatus: "waiting",
+    const trackerDocs = insertedJobs
+      .filter((job) => job.channel === "email")
+      .map((job) => {
+        const lead = leadsById.get(String(job.leadId));
+        const message = new EmailMessage({
+          ownerId: job.ownerId,
+          leadId: job.leadId,
+          campaignId: job.campaignId,
+          outboundJobId: job._id,
+          direction: "outbound",
+          kind: "campaign",
+          trackingId: randomUUID().replace(/-/g, ""),
+          from: emailAccount?.email || "",
+          to: lead?.email || "",
+          subject: campaign.email?.subject || "",
+          text: campaign.email?.body || "",
+          status: "queued",
+          replyStatus: "waiting",
+        });
+        message.threadId = message._id;
+        return message;
       });
-      message.threadId = message._id;
-      return message;
-    });
     if (trackerDocs.length) {
       try {
         await EmailMessage.insertMany(trackerDocs, { ordered: false });
       } catch (err) {
         // A worker may have won the race and inserted the same outboundJobId.
         // Ignore only duplicate-key collisions; other write errors must surface.
-        if (!err.writeErrors || err.writeErrors.some((item) => item.code !== 11000)) {
-          logger.error("[email-tracker] Could not create scheduled email tracker rows; worker will attempt lazy recovery", { error: err.message, campaignId: String(campaign._id) });
+        if (
+          !err.writeErrors ||
+          err.writeErrors.some((item) => item.code !== 11000)
+        ) {
+          logger.error(
+            "[email-tracker] Could not create scheduled email tracker rows; worker will attempt lazy recovery",
+            { error: err.message, campaignId: String(campaign._id) },
+          );
         }
       }
     }
@@ -317,18 +344,31 @@ function campaignStartsAt(c) {
 function displayStatus(c, stats) {
   if (c.status !== "active") return c.status;
   const startsAt = campaignStartsAt(c);
-  const anySent = ["whatsapp", "email"].some((ch) => (stats?.[ch]?.sent || 0) + (stats?.[ch]?.failed || 0) > 0);
+  const anySent = ["whatsapp", "email"].some(
+    (ch) => (stats?.[ch]?.sent || 0) + (stats?.[ch]?.failed || 0) > 0,
+  );
   if (!anySent && startsAt && startsAt > new Date()) return "scheduled";
   return "running";
 }
 
-async function listCampaigns(ownerId, { limit = 20, channel, status, search, before } = {}) {
+async function listCampaigns(
+  ownerId,
+  { limit = 20, channel, status, search, before } = {},
+) {
   const filter = { ownerId };
   if (channel === "whatsapp") filter["channels.whatsapp"] = true;
   if (channel === "email") filter["channels.email"] = true;
-  if (["paused", "completed", "cancelled"].includes(status)) filter.status = status;
+  if (["paused", "completed", "cancelled"].includes(status))
+    filter.status = status;
   if (["running", "scheduled"].includes(status)) filter.status = "active";
-  if (search) filter.name = new RegExp(String(search).trim().slice(0, 80).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+  if (search)
+    filter.name = new RegExp(
+      String(search)
+        .trim()
+        .slice(0, 80)
+        .replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+      "i",
+    );
   if (before) {
     const d = new Date(before);
     if (!Number.isNaN(d.getTime())) filter.createdAt = { $lt: d };
@@ -359,14 +399,26 @@ async function listCampaigns(ownerId, { limit = 20, channel, status, search, bef
   for (const r of rows) {
     const key = String(r._id.campaignId);
     if (!statsById.has(key)) statsById.set(key, emptyByChannel());
-    addRow(statsById.get(key), r._id.channel, r._id.status, r._id.future, r.count);
+    addRow(
+      statsById.get(key),
+      r._id.channel,
+      r._id.status,
+      r._id.future,
+      r.count,
+    );
   }
 
   const list = campaigns.map((c) => {
     const stats = statsById.get(String(c._id)) || emptyByChannel();
-    return { ...c, stats, startsAt: campaignStartsAt(c), displayStatus: displayStatus(c, stats) };
+    return {
+      ...c,
+      stats,
+      startsAt: campaignStartsAt(c),
+      displayStatus: displayStatus(c, stats),
+    };
   });
-  if (status === "running" || status === "scheduled") return list.filter((c) => c.displayStatus === status);
+  if (status === "running" || status === "scheduled")
+    return list.filter((c) => c.displayStatus === status);
   return list;
 }
 
@@ -378,7 +430,8 @@ async function listCampaigns(ownerId, { limit = 20, channel, status, search, bef
 /** Older jobs stored a few errors in Hinglish; show them in English. */
 function legacyError(text) {
   if (!text) return text;
-  if (/delete ho chuka|ya conversation delete/i.test(text)) return "Contact or chat was deleted before this message was sent";
+  if (/delete ho chuka|ya conversation delete/i.test(text))
+    return "Contact or chat was deleted before this message was sent";
   return text;
 }
 
@@ -429,7 +482,15 @@ async function listJobs(
       scheduledFor: j.scheduledFor,
       nextRunAt: j.nextRunAt,
       sentAt: j.sentAt,
-      ...(() => { const e = explainSendError(legacyError(j.lastError)); return { lastError: e.message, lastErrorRaw: j.lastError || null, errorFix: e.fix, errorCode: e.code || null }; })(),
+      ...(() => {
+        const e = explainSendError(legacyError(j.lastError));
+        return {
+          lastError: e.message,
+          lastErrorRaw: j.lastError || null,
+          errorFix: e.fix,
+          errorCode: e.code || null,
+        };
+      })(),
     })),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
   };
@@ -495,12 +556,20 @@ async function cancelCampaign(ownerId, campaignId) {
 async function deleteCampaign(ownerId, campaignId) {
   const campaign = await findCampaign(ownerId, campaignId);
   if (!campaign) return null;
-  const open = await OutboundJob.exists({ campaignId: campaign._id, status: { $in: ["pending", "processing", "paused"] } });
+  const open = await OutboundJob.exists({
+    campaignId: campaign._id,
+    status: { $in: ["pending", "processing", "paused"] },
+  });
   if (["active", "paused"].includes(campaign.status) || open) {
     const ApiError = require("../../utils/ApiError");
-    throw ApiError.badRequest("Cancel this campaign first. Running or paused campaigns can't be deleted.");
+    throw ApiError.badRequest(
+      "Cancel this campaign first. Running or paused campaigns can't be deleted.",
+    );
   }
-  const res = await OutboundJob.deleteMany({ ownerId, campaignId: campaign._id });
+  const res = await OutboundJob.deleteMany({
+    ownerId,
+    campaignId: campaign._id,
+  });
   await Campaign.deleteOne({ _id: campaign._id, ownerId });
   return { campaign, modified: res.deletedCount };
 }
@@ -523,7 +592,10 @@ async function retryFailed(ownerId, campaignId, channel) {
     },
   });
 
-  if (res.modifiedCount && ["completed", "cancelled"].includes(campaign.status)) {
+  if (
+    res.modifiedCount &&
+    ["completed", "cancelled"].includes(campaign.status)
+  ) {
     campaign.status = "active";
     campaign.completedAt = null;
     await campaign.save();

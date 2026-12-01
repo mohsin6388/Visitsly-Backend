@@ -1,7 +1,8 @@
-const { google } = require('googleapis');
-const env = require('../../config/env');
-const logger = require('../../utils/logger');
-
+const { google } = require("googleapis");
+const env = require("../../config/env");
+const logger = require("../../utils/logger");
+const tenantContext = require("../../context/tenantContext");
+const orgTime = require("../../utils/time");
 /**
  * Books site-visit meetings straight onto a real Google Calendar.
  *
@@ -20,8 +21,16 @@ const logger = require('../../utils/logger');
 
 let cachedClient = null;
 
+/** Org ka timezone (org.timezone set ho to), warna null => purana default (env / Kolkata). */
+function orgTz() {
+  const org = tenantContext.getOrg();
+  return org && orgTime.isValidTz(org.timezone) ? org.timezone : null;
+}
+
 function isConfigured() {
-  return Boolean(env.googleCalendar.clientEmail && env.googleCalendar.privateKey);
+  return Boolean(
+    env.googleCalendar.clientEmail && env.googleCalendar.privateKey,
+  );
 }
 
 function getCalendarClient() {
@@ -31,17 +40,21 @@ function getCalendarClient() {
   const auth = new google.auth.JWT({
     email: env.googleCalendar.clientEmail,
     key: env.googleCalendar.privateKey,
-    scopes: ['https://www.googleapis.com/auth/calendar'],
+    scopes: ["https://www.googleapis.com/auth/calendar"],
   });
 
-  cachedClient = google.calendar({ version: 'v3', auth });
+  cachedClient = google.calendar({ version: "v3", auth });
   return cachedClient;
 }
 
 /** Combines a "YYYY-MM-DD" date + "HH:mm" time into an ISO string in the configured timezone. */
 function toStartEnd(date, time) {
-  const start = new Date(`${date}T${time}:00`);
-  const end = new Date(start.getTime() + env.googleCalendar.defaultDurationMin * 60_000);
+  const tz = orgTz();
+  const off = tz && tz !== "Asia/Kolkata" ? orgTime.offsetString(tz) : "";
+  const start = new Date(`${date}T${time}:00${off}`);
+  const end = new Date(
+    start.getTime() + env.googleCalendar.defaultDurationMin * 60_000,
+  );
   return { start, end };
 }
 
@@ -51,10 +64,18 @@ function toStartEnd(date, time) {
  * (logs a warning in that case rather than throwing, so a missing Calendar
  * setup never blocks the WhatsApp conversation itself).
  */
-async function createCalendarEvent({ summary, description, date, time, attendeeEmail }) {
+async function createCalendarEvent({
+  summary,
+  description,
+  date,
+  time,
+  attendeeEmail,
+}) {
   const calendar = getCalendarClient();
   if (!calendar) {
-    logger.warn('[calendar] Google Calendar is not configured (GOOGLE_CLIENT_EMAIL/GOOGLE_PRIVATE_KEY) — skipping event creation');
+    logger.warn(
+      "[calendar] Google Calendar is not configured (GOOGLE_CLIENT_EMAIL/GOOGLE_PRIVATE_KEY) — skipping event creation",
+    );
     return null;
   }
 
@@ -63,8 +84,14 @@ async function createCalendarEvent({ summary, description, date, time, attendeeE
   const requestBody = {
     summary,
     description,
-    start: { dateTime: start.toISOString(), timeZone: env.googleCalendar.timezone },
-    end: { dateTime: end.toISOString(), timeZone: env.googleCalendar.timezone },
+    start: {
+      dateTime: start.toISOString(),
+      timeZone: orgTz() || env.googleCalendar.timezone,
+    },
+    end: {
+      dateTime: end.toISOString(),
+      timeZone: orgTz() || env.googleCalendar.timezone,
+    },
   };
   if (attendeeEmail) requestBody.attendees = [{ email: attendeeEmail }];
 
@@ -87,8 +114,14 @@ async function updateCalendarEvent({ eventId, date, time }) {
     calendarId: env.googleCalendar.calendarId,
     eventId,
     requestBody: {
-      start: { dateTime: start.toISOString(), timeZone: env.googleCalendar.timezone },
-      end: { dateTime: end.toISOString(), timeZone: env.googleCalendar.timezone },
+      start: {
+        dateTime: start.toISOString(),
+        timeZone: orgTz() || env.googleCalendar.timezone,
+      },
+      end: {
+        dateTime: end.toISOString(),
+        timeZone: orgTz() || env.googleCalendar.timezone,
+      },
     },
   });
 
@@ -101,13 +134,24 @@ async function deleteCalendarEvent(eventId) {
   if (!calendar || !eventId) return;
 
   try {
-    await calendar.events.delete({ calendarId: env.googleCalendar.calendarId, eventId });
+    await calendar.events.delete({
+      calendarId: env.googleCalendar.calendarId,
+      eventId,
+    });
   } catch (err) {
     // Already deleted / not found is fine to ignore; anything else, log it.
     if (err?.code !== 404 && err?.code !== 410) {
-      logger.error('[calendar] Failed to delete Google Calendar event', { error: err.message, eventId });
+      logger.error("[calendar] Failed to delete Google Calendar event", {
+        error: err.message,
+        eventId,
+      });
     }
   }
 }
 
-module.exports = { createCalendarEvent, updateCalendarEvent, deleteCalendarEvent, isConfigured };
+module.exports = {
+  createCalendarEvent,
+  updateCalendarEvent,
+  deleteCalendarEvent,
+  isConfigured,
+};

@@ -197,6 +197,7 @@ assistant_interest = "pata nahi"
  * single-company mode (no tenant) is the owner's own install, so it pitches.
  */
 function isPitchCompany() {
+  return false;
   const org = require("../../context/tenantContext").getOrg();
   if (!org) return true;
   const ids = String(process.env.VISITSLY_PITCH_ORG_IDS || "")

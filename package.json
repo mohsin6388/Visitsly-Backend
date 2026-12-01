@@ -1,7 +1,7 @@
 {
   "name": "propai-crm-backend",
   "version": "1.0.0",
-  "description": "PropAI \u2014 multi-tenant WhatsApp AI real-estate CRM (SaaS) - Backend",
+  "description": "PropAI — multi-tenant WhatsApp AI real-estate CRM (SaaS) - Backend",
   "main": "server.js",
   "type": "commonjs",
   "scripts": {
@@ -20,7 +20,10 @@
     "test:billing": "node test/billing-coupons.smoke.js",
     "test:brochure": "node test/brochure-validation.smoke.js",
     "test:team": "node test/team-permissions.smoke.js",
-    "test:email": "node test/email-brevo.smoke.js"
+    "test:email": "node test/email-brevo.smoke.js",
+    "test:market": "node --test test/marketTime.test.js",
+    "test:market:smoke": "node --test test/marketSmoke.test.js",
+    "test:ae-invoices": "node test/ae-invoices.smoke.js"
   },
   "dependencies": {
     "@google/genai": "^2.27.0",

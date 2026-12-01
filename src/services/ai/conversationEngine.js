@@ -1,4 +1,5 @@
 const Lead = require("../../models/Lead");
+const orgTime = require("../../utils/time");
 const Conversation = require("../../models/Conversation");
 const Message = require("../../models/Message");
 const Meeting = require("../../models/Meeting");
@@ -225,8 +226,10 @@ function chatLanguage(conversation, settings, lead) {
   return languageService.languageFor(conversation, { settings, region });
 }
 
-function istNow() {
-  const d = new Date(Date.now() + 330 * 60000);
+function istNow(tz) {
+  const d = new Date(
+    Date.now() + orgTime.offsetMinutes(tz || "Asia/Kolkata") * 60000,
+  );
   const days = [
     "Sunday",
     "Monday",
@@ -310,7 +313,9 @@ function buildContextBlock({
   customInstructions = "",
   defaultLanguage = "",
 }) {
-  const now = istNow();
+  const now = istNow(
+    orgTime.tzOf(require("../../context/tenantContext").getOrg()),
+  );
   const inbound = recentMessages.filter((m) => m.direction === "inbound");
   const prevInbound = inbound.length >= 2 ? inbound[inbound.length - 2] : null;
   const gapMs = prevInbound
@@ -1939,6 +1944,7 @@ async function handleInbound({ conversation, lead, message }) {
         recentMessages,
         currentMessage,
         messageType: message?.type,
+        tz: orgTime.tzOf(require("../../context/tenantContext").getOrg()),
       });
       if (inferredVisit)
         logger.info(
@@ -1953,7 +1959,11 @@ async function handleInbound({ conversation, lead, message }) {
 
   if (wantsSiteVisit) {
     // "kal subah" / "shaam ko" / "parso" → exact date + time computed here (IST), not guessed by the model.
-    const said = visitInference.parseWhen(currentMessage);
+    const said = visitInference.parseWhen(
+      currentMessage,
+      Date.now(),
+      orgTime.tzOf(require("../../context/tenantContext").getOrg()),
+    );
     const visitDate =
       said.date || inferredVisit?.date || parsed.proposedDate || null;
     const visitTime =
@@ -2341,7 +2351,9 @@ function mergeRequirements(existing, incoming = {}) {
  * creates a separate Meeting row, so a lead can have multiple site visits.
  */
 async function createSiteVisit({ lead, conversation, date, time, property }) {
-  const today = istNow().date;
+  const today = istNow(
+    orgTime.tzOf(require("../../context/tenantContext").getOrg()),
+  ).date;
   const givenDate =
     /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) && String(date) >= today
       ? String(date)
@@ -2430,9 +2442,11 @@ async function createSiteVisit({ lead, conversation, date, time, property }) {
       propertyId: property?._id || null,
       preferredDate:
         givenDate ||
-        new Date(Date.now() + 330 * 60000 + 2 * 86400000)
-          .toISOString()
-          .slice(0, 10), // placeholder until the customer picks a day
+        orgTime.dateKey(
+          orgTime.tzOf(require("../../context/tenantContext").getOrg()),
+          2,
+        ), // placeholder until the customer picks a day
+
       preferredTime: givenTime || "11:00",
       dateTentative: !givenDate,
       status: "scheduled",

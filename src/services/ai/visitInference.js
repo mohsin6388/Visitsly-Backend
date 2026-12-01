@@ -58,12 +58,15 @@ function pad(n) {
 }
 
 /** IST calendar date (YYYY-MM-DD) `offset` days from today. */
-function istDate(offset = 0, now = Date.now()) {
-  const d = new Date(now + 330 * 60000 + offset * 86400000);
+const orgTime = require("../../utils/time");
+function istDate(offset = 0, now = Date.now(), tz = "Asia/Kolkata") {
+  const d = new Date(
+    now + orgTime.offsetMinutes(tz, now) * 60000 + offset * 86400000,
+  );
   return d.toISOString().slice(0, 10);
 }
-function istWeekday(now = Date.now()) {
-  return new Date(now + 330 * 60000).getUTCDay();
+function istWeekday(now = Date.now(), tz = "Asia/Kolkata") {
+  return new Date(now + orgTime.offsetMinutes(tz, now) * 60000).getUTCDay();
 }
 
 /* ------------------------------------------------------------------ */
@@ -144,17 +147,17 @@ const TIME_UNIT_BEFORE =
 const TIME_CLOCK = /(?<![\d.])(\d{1,2}):(\d{2})(?!\d)/;
 
 /** { date, time } picked out of a customer message (either may be null). */
-function parseWhen(text, now = Date.now()) {
+function parseWhen(text, now = Date.now(), tz) {
   const t = normalizeDigits(text).normalize("NFC").toLowerCase();
   let date = null;
-  if (DAY_AFTER.test(t)) date = istDate(2, now);
-  else if (TOMORROW.test(t)) date = istDate(1, now);
-  else if (TODAY.test(t)) date = istDate(0, now);
+  if (DAY_AFTER.test(t)) date = istDate(2, now, tz);
+  else if (TOMORROW.test(t)) date = istDate(1, now, tz);
+  else if (TODAY.test(t)) date = istDate(0, now, tz);
   else {
     for (let dow = 0; dow < 7; dow += 1) {
       if (WEEKDAYS[dow].test(t)) {
-        const diff = (dow - istWeekday(now) + 7) % 7 || 7;
-        date = istDate(diff, now);
+        const diff = (dow - istWeekday(now, tz) + 7) % 7 || 7;
+        date = istDate(diff, now, tz);
         break;
       }
     }
@@ -261,13 +264,14 @@ function inferVisitFromChat({
   recentMessages = [],
   currentMessage = "",
   messageType = "text",
+  tz,
 } = {}) {
   if (["image", "video", "audio", "document", "sticker"].includes(messageType))
     return null;
   const text = String(currentMessage || "").trim();
   if (!text || text.length > 200 || isNegative(text)) return null;
 
-  const { date, time } = parseWhen(text);
+  const { date, time } = parseWhen(text, Date.now(), tz);
   if (!date) return null; // a visit is booked only with a real day — a bare "haan" moves to the day/time question
 
   // 1) The customer asked for a visit on a day themselves ("நாளை சைட் விசிட்", "visit kal karenge").

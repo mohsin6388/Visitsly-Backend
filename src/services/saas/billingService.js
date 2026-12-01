@@ -1,17 +1,17 @@
-const crypto = require('crypto');
-const axios = require('axios');
-const env = require('../../config/env');
-const Organization = require('../../models/Organization');
-const Invoice = require('../../models/Invoice');
-const RazorpayPlan = require('../../models/RazorpayPlan');
-const OutboundJob = require('../../models/OutboundJob');
-const ApiError = require('../../utils/ApiError');
-const logger = require('../../utils/logger');
-const orgService = require('./orgService');
-const { getPlan, ADDONS } = require('../../config/plans');
-const pricing = require('../../config/pricing');
-const invoiceService = require('../billing/invoiceService');
-const pricingService = require('../billing/pricingService');
+const crypto = require("crypto");
+const axios = require("axios");
+const env = require("../../config/env");
+const Organization = require("../../models/Organization");
+const Invoice = require("../../models/Invoice");
+const RazorpayPlan = require("../../models/RazorpayPlan");
+const OutboundJob = require("../../models/OutboundJob");
+const ApiError = require("../../utils/ApiError");
+const logger = require("../../utils/logger");
+const orgService = require("./orgService");
+const { getPlan, ADDONS } = require("../../config/plans");
+const pricing = require("../../config/pricing");
+const invoiceService = require("../billing/invoiceService");
+const pricingService = require("../billing/pricingService");
 
 const { GST_RATE } = pricing;
 
@@ -26,7 +26,10 @@ const { GST_RATE } = pricing;
  * Without Razorpay keys the platform admin can still activate companies and
  * record offline payments (UPI / bank transfer) from the Platform panel.
  */
-const rzp = axios.create({ baseURL: 'https://api.razorpay.com/v1', timeout: 20000 });
+const rzp = axios.create({
+  baseURL: "https://api.razorpay.com/v1",
+  timeout: 20000,
+});
 
 function configured() {
   return Boolean(env.razorpay.keyId && env.razorpay.keySecret);
@@ -36,10 +39,23 @@ function auth() {
   return { username: env.razorpay.keyId, password: env.razorpay.keySecret };
 }
 
+/** AED / USD rejected by Razorpay (currency / International Payments not enabled): clear error, NO silent INR fallback. */
+function currencyNotEnabled(currency, orgId, what) {
+  logger.error(
+    `[billing] ${currency} payment rejected by Razorpay for org ${orgId} (${what}) — currency / International Payments not enabled. No INR fallback. Enable it in Razorpay Dashboard → Account & Settings → International payments.`,
+  );
+  return ApiError.badRequest(
+    `${currency} payments abhi enable nahi hain, support se contact karo.`,
+    { code: "CURRENCY_NOT_ENABLED" },
+  );
+}
+
 function rzpFail(err, fallback) {
   const e = err.response?.data?.error;
-  logger.error('[billing] Razorpay API error', { error: e || err.message });
-  return ApiError.badRequest(e?.description || err.message || fallback, { code: 'RAZORPAY_ERROR' });
+  logger.error("[billing] Razorpay API error", { error: e || err.message });
+  return ApiError.badRequest(e?.description || err.message || fallback, {
+    code: "RAZORPAY_ERROR",
+  });
 }
 
 /**
@@ -50,26 +66,31 @@ async function invoicePaid(invoiceId) {
   try {
     await invoiceService.onInvoicePaid(invoiceId);
   } catch (err) {
-    logger.warn('[billing] invoice step failed (payment is unaffected)', { invoice: String(invoiceId), error: err.message });
+    logger.warn("[billing] invoice step failed (payment is unaffected)", {
+      invoice: String(invoiceId),
+      error: err.message,
+    });
   }
 }
 
 /** The currency this company is billed in (from its signup country). */
 function currencyOf(org) {
-  const cur = String(org?.currency || '').toUpperCase();
+  const cur = String(org?.currency || "").toUpperCase();
   if (pricing.supported(cur)) return cur;
   // Older companies may still carry a retired currency (SAR, GBP, EUR …):
   // bill them in their country's currency (IN → INR, AE → AED, else USD).
-  return pricing.currencyForCountry(org?.country || 'IN');
+  return pricing.currencyForCountry(org?.country || "IN");
 }
 
 /** Monthly / annual price (before tax) for this org, honouring a custom INR price. */
 function priceFor(org, planCode, cycle, currency = currencyOf(org)) {
-  if (currency === 'INR' && org?.priceOverride && planCode === org.plan) {
-    return cycle === 'annual' ? org.priceOverride * pricing.ANNUAL_MONTHS_CHARGED : org.priceOverride;
+  if (currency === "INR" && org?.priceOverride && planCode === org.plan) {
+    return cycle === "annual"
+      ? org.priceOverride * pricing.ANNUAL_MONTHS_CHARGED
+      : org.priceOverride;
   }
   const p = pricing.planPrice(planCode, currency);
-  return cycle === 'annual' ? p.annual : p.monthly;
+  return cycle === "annual" ? p.annual : p.monthly;
 }
 
 /**
@@ -82,7 +103,8 @@ function quote(org, planCode, cycle, currencyOverride, extras = {}) {
   const plan = getPlan(planCode);
   const currency = currencyOverride || currencyOf(org);
   let base = priceFor(org, planCode, cycle, currency);
-  const customPrice = currency === 'INR' && org?.priceOverride && planCode === org.plan;
+  const customPrice =
+    currency === "INR" && org?.priceOverride && planCode === org.plan;
   const offer = !customPrice && extras.offer ? extras.offer : null;
   if (offer) base = offer.offerPrice;
   const coupon = extras.coupon || null;
@@ -91,7 +113,10 @@ function quote(org, planCode, cycle, currencyOverride, extras = {}) {
   const taxRate = pricing.taxRate(currency);
   const priceWithTax = pricing.withTax(subtotal, currency);
   if (coupon && !(priceWithTax > 0)) {
-    throw ApiError.badRequest('This coupon cannot be used on this plan because it would make the total zero.', { code: 'COUPON_INVALID' });
+    throw ApiError.badRequest(
+      "This coupon cannot be used on this plan because it would make the total zero.",
+      { code: "COUPON_INVALID" },
+    );
   }
   return {
     plan: plan.code,
@@ -101,8 +126,22 @@ function quote(org, planCode, cycle, currencyOverride, extras = {}) {
     price: base,
     // Offer ("was ₹X, now ₹Y"): null when no offer applies.
     listPrice: offer ? offer.listPrice : base,
-    offer: offer ? { listPrice: offer.listPrice, offerPrice: offer.offerPrice, percentOff: offer.percentOff, label: offer.label || '' } : null,
-    coupon: coupon ? { code: coupon.code, type: coupon.type, value: coupon.value, appliesTo: coupon.appliesTo || 'first' } : null,
+    offer: offer
+      ? {
+          listPrice: offer.listPrice,
+          offerPrice: offer.offerPrice,
+          percentOff: offer.percentOff,
+          label: offer.label || "",
+        }
+      : null,
+    coupon: coupon
+      ? {
+          code: coupon.code,
+          type: coupon.type,
+          value: coupon.value,
+          appliesTo: coupon.appliesTo || "first",
+        }
+      : null,
     couponDiscount,
     subtotal,
     taxAmount: Math.round((priceWithTax - subtotal) * 100) / 100,
@@ -112,12 +151,19 @@ function quote(org, planCode, cycle, currencyOverride, extras = {}) {
     setupFee: 0,
     setupFeeWithTax: 0,
     taxRate,
-    taxLabel: currency === 'INR' ? 'GST' : taxRate ? 'Tax' : null,
+    taxLabel:
+      currency === "INR"
+        ? "GST"
+        : taxRate
+          ? currency === "AED"
+            ? "VAT"
+            : "Tax"
+          : null,
     firstPayment: priceWithTax,
     // Back-compat field names used by older clients.
     priceWithGst: priceWithTax,
     setupFeeWithGst: 0,
-    gstRate: currency === 'INR' ? GST_RATE : 0,
+    gstRate: currency === "INR" ? GST_RATE : 0,
   };
 }
 
@@ -125,12 +171,27 @@ function quote(org, planCode, cycle, currencyOverride, extras = {}) {
  * Quote with the live offer and (optionally) a coupon, validated server-side.
  * → { quote, coupon }. Throws ApiError(400, {code:'COUPON_*'}) for a bad coupon.
  */
-async function quoteFor(org, planCode, cycle, { couponCode, currencyOverride } = {}) {
+async function quoteFor(
+  org,
+  planCode,
+  cycle,
+  { couponCode, currencyOverride } = {},
+) {
   const currency = currencyOverride || currencyOf(org);
   const offers = await pricingService.activeOffers(currency);
   const offer = pricingService.offerFor(offers, planCode, cycle, currency);
-  const coupon = couponCode ? await pricingService.validateCoupon(couponCode, { orgId: org?._id, plan: planCode, cycle, currency }) : null;
-  return { quote: quote(org, planCode, cycle, currency, { offer, coupon }), coupon };
+  const coupon = couponCode
+    ? await pricingService.validateCoupon(couponCode, {
+        orgId: org?._id,
+        plan: planCode,
+        cycle,
+        currency,
+      })
+    : null;
+  return {
+    quote: quote(org, planCode, cycle, currency, { offer, coupon }),
+    coupon,
+  };
 }
 
 /**
@@ -140,79 +201,121 @@ async function quoteFor(org, planCode, cycle, { couponCode, currencyOverride } =
  * plan (order mode) keeps working. Platform admins change plans via /api/platform.
  */
 function assertPlanChangeAllowed(org, planCode, cycle) {
-  if (!org || org.status !== 'active') return;
-  const live = !org.currentPeriodEnd || new Date(org.currentPeriodEnd) > new Date();
+  if (!org || org.status !== "active") return;
+  const live =
+    !org.currentPeriodEnd || new Date(org.currentPeriodEnd) > new Date();
   if (!live) return;
   const same = org.plan === planCode && org.billingCycle === cycle;
-  const autoRenews = org.razorpay?.mode === 'subscription' && org.razorpay?.subscriptionId && !org.cancelAtPeriodEnd;
+  const autoRenews =
+    org.razorpay?.mode === "subscription" &&
+    org.razorpay?.subscriptionId &&
+    !org.cancelAtPeriodEnd;
   if (!same) {
     throw ApiError.badRequest(
-      'You already have an active plan. You can choose a new plan after the current one ends. Contact support if you need to change it now.',
-      { code: 'PLAN_ALREADY_ACTIVE' },
+      "You already have an active plan. You can choose a new plan after the current one ends. Contact support if you need to change it now.",
+      { code: "PLAN_ALREADY_ACTIVE" },
     );
   }
   if (autoRenews) {
-    throw ApiError.badRequest('Your plan is active and renews automatically.', { code: 'PLAN_ALREADY_ACTIVE' });
+    throw ApiError.badRequest("Your plan is active and renews automatically.", {
+      code: "PLAN_ALREADY_ACTIVE",
+    });
   }
 }
 
-async function ensurePlanId(planCode, cycle, amount, currency = 'INR') {
-  const envKey = `RAZORPAY_PLAN_${planCode.toUpperCase()}_${cycle.toUpperCase()}${currency === 'INR' ? '' : `_${currency}`}`;
-  const amountMinor = pricing.toMinor(pricing.withTax(amount, currency), currency);
+async function ensurePlanId(planCode, cycle, amount, currency = "INR") {
+  const envKey = `RAZORPAY_PLAN_${planCode.toUpperCase()}_${cycle.toUpperCase()}${currency === "INR" ? "" : `_${currency}`}`;
+  const amountMinor = pricing.toMinor(
+    pricing.withTax(amount, currency),
+    currency,
+  );
   const standardPrice = pricing.planPrice(planCode, currency);
-  const standard = cycle === 'annual' ? standardPrice.annual : standardPrice.monthly;
+  const standard =
+    cycle === "annual" ? standardPrice.annual : standardPrice.monthly;
   if (process.env[envKey] && amount === standard) return process.env[envKey];
 
-  const existing = await RazorpayPlan.findOne({ code: planCode, cycle, amountPaise: amountMinor, currency }).lean();
+  const existing = await RazorpayPlan.findOne({
+    code: planCode,
+    cycle,
+    amountPaise: amountMinor,
+    currency,
+  }).lean();
   if (existing) return existing.planId;
 
   try {
     const { data } = await rzp.post(
-      '/plans',
+      "/plans",
       {
-        period: cycle === 'annual' ? 'yearly' : 'monthly',
+        period: cycle === "annual" ? "yearly" : "monthly",
         interval: 1,
         item: {
           name: `${env.saas.productName} ${getPlan(planCode).name} (${cycle})`,
           amount: amountMinor,
           currency,
-          description: currency === 'INR' ? `Incl. ${Math.round(GST_RATE * 100)}% GST` : `${currency} plan`,
+          description:
+            currency === "INR"
+              ? `Incl. ${Math.round(GST_RATE * 100)}% GST`
+              : `${currency} plan`,
         },
         notes: { code: planCode, cycle, currency },
       },
-      { auth: auth() }
+      { auth: auth() },
     );
-    await RazorpayPlan.create({ code: planCode, cycle, amountPaise: amountMinor, currency, planId: data.id });
-    logger.info(`[billing] Created Razorpay plan ${data.id} for ${planCode}/${cycle}/${currency} — set ${envKey}=${data.id} to pin it`);
+    await RazorpayPlan.create({
+      code: planCode,
+      cycle,
+      amountPaise: amountMinor,
+      currency,
+      planId: data.id,
+    });
+    logger.info(
+      `[billing] Created Razorpay plan ${data.id} for ${planCode}/${cycle}/${currency} — set ${envKey}=${data.id} to pin it`,
+    );
     return data.id;
   } catch (err) {
-    const desc = String(err.response?.data?.error?.description || '');
-    if (currency !== 'INR' && /currency/i.test(desc)) {
-      const e = new Error('CURRENCY_NOT_ENABLED');
-      e.code = 'CURRENCY_NOT_ENABLED';
+    const desc = String(err.response?.data?.error?.description || "");
+    if (currency !== "INR" && /currency/i.test(desc)) {
+      const e = new Error("CURRENCY_NOT_ENABLED");
+      e.code = "CURRENCY_NOT_ENABLED";
       throw e;
     }
-    throw rzpFail(err, 'Razorpay plan create failed');
+    throw rzpFail(err, "Razorpay plan create failed");
   }
 }
 
-async function createCheckout(orgId, { plan: planCode, cycle = 'monthly', coupon: couponCode }, user) {
+async function createCheckout(
+  orgId,
+  { plan: planCode, cycle = "monthly", coupon: couponCode },
+  user,
+) {
   const plan = getPlan(planCode);
-  if (!plan.public || plan.code === 'trial') throw ApiError.badRequest('This plan can’t be bought online');
-  if (plan.contactSales) throw ApiError.badRequest('Contact sales for Enterprise');
+  if (!plan.public || plan.code === "trial")
+    throw ApiError.badRequest("This plan can’t be bought online");
+  if (plan.contactSales)
+    throw ApiError.badRequest("Contact sales for Enterprise");
   if (!configured()) {
-    throw ApiError.badRequest('Online payment is not set up yet. Pay via UPI/bank transfer and our team will activate it.', { code: 'BILLING_NOT_CONFIGURED' });
+    throw ApiError.badRequest(
+      "Online payment is not set up yet. Pay via UPI/bank transfer and our team will activate it.",
+      { code: "BILLING_NOT_CONFIGURED" },
+    );
   }
 
   const org = await Organization.findById(orgId).lean();
   assertPlanChangeAllowed(org, plan.code, cycle);
-  const prefill = { name: user?.name || '', email: org.billingEmail || user?.email || '', contact: org.phone || '' };
+  const prefill = {
+    name: user?.name || "",
+    email: org.billingEmail || user?.email || "",
+    contact: org.phone || "",
+  };
   // The offer and coupon are re-checked here on the server; the client amount is never trusted.
-  let { quote: q, coupon } = await quoteFor(org, plan.code, cycle, { couponCode });
+  let { quote: q, coupon } = await quoteFor(org, plan.code, cycle, {
+    couponCode,
+  });
   // A "first payment only" coupon can't be applied to just the first charge of a Razorpay
   // subscription cleanly, so that first period is a one-time order (renew from the Billing page).
-  const firstPaymentOnly = Boolean(coupon) && coupon.appliesTo !== 'all';
-  if (paymentMode() === 'order' || firstPaymentOnly) return createPlanOrder(orgId, org, plan, cycle, prefill, { couponCode });
+  const firstPaymentOnly = Boolean(coupon) && coupon.appliesTo !== "all";
+  if (paymentMode() === "order" || firstPaymentOnly)
+    return createPlanOrder(orgId, org, plan, cycle, prefill, { couponCode });
 
   let planId;
   let currencyNote = null;
@@ -221,45 +324,73 @@ async function createCheckout(orgId, { plan: planCode, cycle = 'monthly', coupon
     try {
       planId = await ensurePlanId(plan.code, cycle, q.subtotal, q.currency);
     } catch (err) {
-      if (err.code !== 'CURRENCY_NOT_ENABLED') throw err;
+      if (err.code !== "CURRENCY_NOT_ENABLED") throw err;
       // International payments not enabled on the Razorpay account yet → bill in INR.
-      logger.warn(
-        `[billing] FALLBACK TO INR: ${q.currency} checkout for org ${orgId} (${plan.code}/${cycle}) is being charged in INR because ` +
-          'International Payments / this currency is not enabled on the Razorpay account. Enable it in Razorpay Dashboard → Account & Settings → International payments.',
+      // International payments not enabled on the Razorpay account → clear error, no INR fallback.
+      throw currencyNotEnabled(
+        q.currency,
+        orgId,
+        `${plan.code}/${cycle} checkout`,
       );
-      currencyNote = `${q.currency} payments are not available yet, so you will be charged in INR.`;
-      ({ quote: q, coupon } = await quoteFor(org, plan.code, cycle, { couponCode, currencyOverride: 'INR' }));
-      planId = await ensurePlanId(plan.code, cycle, q.subtotal, 'INR');
+      // logger.warn(
+      //   `[billing] FALLBACK TO INR: ${q.currency} checkout for org ${orgId} (${plan.code}/${cycle}) is being charged in INR because ` +
+      //     "International Payments / this currency is not enabled on the Razorpay account. Enable it in Razorpay Dashboard → Account & Settings → International payments.",
+      // );
+      // currencyNote = `${q.currency} payments are not available yet, so you will be charged in INR.`;
+      // ({ quote: q, coupon } = await quoteFor(org, plan.code, cycle, {
+      //   couponCode,
+      //   currencyOverride: "INR",
+      // }));
+      // planId = await ensurePlanId(plan.code, cycle, q.subtotal, "INR");
     }
     const body = {
       plan_id: planId,
-      total_count: cycle === 'annual' ? 10 : 120,
+      total_count: cycle === "annual" ? 10 : 120,
       quantity: 1,
       customer_notify: 1,
-      notes: { orgId: String(orgId), plan: plan.code, cycle, currency: q.currency, ...(coupon ? { coupon: coupon.code } : {}) },
+      notes: {
+        orgId: String(orgId),
+        plan: plan.code,
+        cycle,
+        currency: q.currency,
+        ...(coupon ? { coupon: coupon.code } : {}),
+      },
     };
-    ({ data: sub } = await rzp.post('/subscriptions', body, { auth: auth() }));
+    ({ data: sub } = await rzp.post("/subscriptions", body, { auth: auth() }));
   } catch (err) {
     // Auth problems must surface; anything else (Subscriptions not enabled on
     // the account, plan API errors …) falls back to a one-time payment for
     // the period, so the customer can still pay and upgrade.
-    if (err.response?.status === 401) throw rzpFail(err, 'Razorpay keys are invalid');
-    if (String(err.details?.code || '').startsWith('COUPON_')) throw err;
-    logger.warn('[billing] Subscription checkout failed — using a one-time payment for this period instead', {
-      orgId: String(orgId),
-      error: err.response?.data?.error?.description || err.message,
-    });
+    if (err.response?.status === 401)
+      throw rzpFail(err, "Razorpay keys are invalid");
+    if (String(err.details?.code || "").startsWith("COUPON_")) throw err;
+    if (err.details?.code === "CURRENCY_NOT_ENABLED") throw err;
+    logger.warn(
+      "[billing] Subscription checkout failed — using a one-time payment for this period instead",
+      {
+        orgId: String(orgId),
+        error: err.response?.data?.error?.description || err.message,
+      },
+    );
     return createPlanOrder(orgId, org, plan, cycle, prefill, { couponCode });
   }
 
   await Organization.updateOne(
     { _id: orgId },
-    { $set: { pendingPlan: plan.code, pendingCycle: cycle, pendingCheckout: { quote: q, couponId: coupon?._id || null }, 'razorpay.pendingSubscriptionId': sub.id, 'razorpay.planId': planId } }
+    {
+      $set: {
+        pendingPlan: plan.code,
+        pendingCycle: cycle,
+        pendingCheckout: { quote: q, couponId: coupon?._id || null },
+        "razorpay.pendingSubscriptionId": sub.id,
+        "razorpay.planId": planId,
+      },
+    },
   );
   orgService.invalidate(orgId);
 
   return {
-    mode: 'subscription',
+    mode: "subscription",
     keyId: env.razorpay.keyId,
     subscriptionId: sub.id,
     quote: q,
@@ -276,7 +407,11 @@ async function createCheckout(orgId, { plan: planCode, cycle = 'monthly', coupon
  * customer renews from the Billing page).
  */
 function paymentMode() {
-  return String(process.env.RAZORPAY_PAYMENT_MODE || 'subscription').trim().toLowerCase() === 'order' ? 'order' : 'subscription';
+  return String(process.env.RAZORPAY_PAYMENT_MODE || "subscription")
+    .trim()
+    .toLowerCase() === "order"
+    ? "order"
+    : "subscription";
 }
 
 /** Tax breakup + offer/coupon details stored on the invoice so it matches the charged amount exactly. */
@@ -289,7 +424,9 @@ function pricingFields(q, coupon) {
       ? {
           pricing: {
             listSubtotal: q.listPrice,
-            offerDiscount: q.offer ? Math.round((q.listPrice - q.price) * 100) / 100 : 0,
+            offerDiscount: q.offer
+              ? Math.round((q.listPrice - q.price) * 100) / 100
+              : 0,
             couponCode: coupon?.code,
             couponId: coupon?._id,
             couponDiscount: q.couponDiscount,
@@ -317,44 +454,80 @@ async function redeemCouponOf(orgId, invoice, ref) {
 }
 
 /** One-time Razorpay order for one plan period (monthly / annual). */
-async function createPlanOrder(orgId, org, plan, cycle, prefill, { couponCode } = {}) {
+async function createPlanOrder(
+  orgId,
+  org,
+  plan,
+  cycle,
+  prefill,
+  { couponCode } = {},
+) {
   assertPlanChangeAllowed(org, plan.code, cycle);
-  let { quote: q, coupon } = await quoteFor(org, plan.code, cycle, { couponCode });
+  let { quote: q, coupon } = await quoteFor(org, plan.code, cycle, {
+    couponCode,
+  });
   let currencyNote = null;
-  const create = (qq) => rzp.post('/orders', {
-    amount: pricing.toMinor(qq.priceWithTax, qq.currency),
-    currency: qq.currency,
-    receipt: `plan_${String(orgId).slice(-8)}_${Date.now()}`,
-    notes: { orgId: String(orgId), plan: plan.code, cycle, kind: 'plan', ...(coupon ? { coupon: coupon.code } : {}) },
-  }, { auth: auth() });
+  const create = (qq) =>
+    rzp.post(
+      "/orders",
+      {
+        amount: pricing.toMinor(qq.priceWithTax, qq.currency),
+        currency: qq.currency,
+        receipt: `plan_${String(orgId).slice(-8)}_${Date.now()}`,
+        notes: {
+          orgId: String(orgId),
+          plan: plan.code,
+          cycle,
+          kind: "plan",
+          ...(coupon ? { coupon: coupon.code } : {}),
+        },
+      },
+      { auth: auth() },
+    );
   let order;
   try {
     ({ data: order } = await create(q));
   } catch (err) {
-    const desc = String(err.response?.data?.error?.description || '');
-    if (q.currency === 'INR' || !/currency/i.test(desc)) throw rzpFail(err, 'Razorpay order create failed');
-    logger.warn(`[billing] FALLBACK TO INR: ${q.currency} plan payment for org ${orgId} is being charged in INR because International Payments / this currency is not enabled on the Razorpay account.`);
-    currencyNote = `${q.currency} payments are not available yet, so you will be charged in INR.`;
-    ({ quote: q, coupon } = await quoteFor(org, plan.code, cycle, { couponCode, currencyOverride: 'INR' }));
-    ({ data: order } = await create(q).catch((e) => { throw rzpFail(e, 'Razorpay order create failed'); }));
+    const desc = String(err.response?.data?.error?.description || "");
+    if (q.currency === "INR" || !/currency/i.test(desc))
+      throw rzpFail(err, "Razorpay order create failed");
+    throw currencyNotEnabled(
+      q.currency,
+      orgId,
+      `${plan.code}/${cycle} plan payment`,
+    );
+    // logger.warn(
+    //   `[billing] FALLBACK TO INR: ${q.currency} plan payment for org ${orgId} is being charged in INR because International Payments / this currency is not enabled on the Razorpay account.`,
+    // );
+    // currencyNote = `${q.currency} payments are not available yet, so you will be charged in INR.`;
+    // ({ quote: q, coupon } = await quoteFor(org, plan.code, cycle, {
+    //   couponCode,
+    //   currencyOverride: "INR",
+    // }));
+    // ({ data: order } = await create(q).catch((e) => {
+    //   throw rzpFail(e, "Razorpay order create failed");
+    // }));
   }
   await Invoice.create({
     orgId,
-    kind: 'plan',
-    status: 'pending',
+    kind: "plan",
+    status: "pending",
     plan: plan.code,
     billingCycle: cycle,
     amount: q.priceWithTax,
     currency: q.currency,
-    description: `${q.planName} (${cycle === 'annual' ? 'yearly' : 'monthly'})${coupon ? ` — coupon ${coupon.code}` : ''}`,
+    description: `${q.planName} (${cycle === "annual" ? "yearly" : "monthly"})${coupon ? ` — coupon ${coupon.code}` : ""}`,
     razorpayOrderId: order.id,
     paidAt: null,
     ...pricingFields(q, coupon),
   });
-  await Organization.updateOne({ _id: orgId }, { $set: { pendingPlan: plan.code, pendingCycle: cycle } });
+  await Organization.updateOne(
+    { _id: orgId },
+    { $set: { pendingPlan: plan.code, pendingCycle: cycle } },
+  );
   orgService.invalidate(orgId);
   return {
-    mode: 'order',
+    mode: "order",
     keyId: env.razorpay.keyId,
     orderId: order.id,
     amount: order.amount,
@@ -369,31 +542,64 @@ async function createPlanOrder(orgId, org, plan, cycle, prefill, { couponCode } 
 /** Activates a paid plan order (idempotent: webhook + browser may both report it). */
 async function applyPlanOrder(orgId, invoice, paymentId) {
   const claimed = await Invoice.findOneAndUpdate(
-    { _id: invoice._id, status: 'pending' },
-    { $set: { status: 'paid', razorpayPaymentId: paymentId, paidAt: new Date() } },
+    { _id: invoice._id, status: "pending" },
+    {
+      $set: {
+        status: "paid",
+        razorpayPaymentId: paymentId,
+        paidAt: new Date(),
+      },
+    },
     { new: true },
   );
   if (!claimed) return false;
   const org = await Organization.findById(orgId).lean();
-  const cycle = invoice.billingCycle === 'annual' ? 'annual' : 'monthly';
+  const cycle = invoice.billingCycle === "annual" ? "annual" : "monthly";
   // Renewing the same plan early extends from the current period end.
-  const from = org?.status === 'active' && org.plan === invoice.plan && org.currentPeriodEnd && new Date(org.currentPeriodEnd) > new Date()
-    ? new Date(org.currentPeriodEnd)
-    : new Date();
+  const from =
+    org?.status === "active" &&
+    org.plan === invoice.plan &&
+    org.currentPeriodEnd &&
+    new Date(org.currentPeriodEnd) > new Date()
+      ? new Date(org.currentPeriodEnd)
+      : new Date();
   const periodEnd = periodEndFrom(cycle, from);
   await activate(orgId, { plan: invoice.plan, cycle, periodEnd });
-  await Organization.updateOne({ _id: orgId }, { $set: { 'razorpay.mode': 'order' } });
-  await Invoice.updateOne({ _id: invoice._id }, { $set: { periodStart: from, periodEnd } });
+  await Organization.updateOne(
+    { _id: orgId },
+    { $set: { "razorpay.mode": "order" } },
+  );
+  await Invoice.updateOne(
+    { _id: invoice._id },
+    { $set: { periodStart: from, periodEnd } },
+  );
   orgService.invalidate(orgId);
   await redeemCouponOf(orgId, invoice, invoice.razorpayOrderId); // counted only now, after the payment
   await invoicePaid(invoice._id); // invoice number + PDF e-mail (first successful claim only)
   return true;
 }
 
-async function verifyPlanOrder(orgId, { razorpay_order_id: orderId, razorpay_payment_id: paymentId, razorpay_signature: signature }) {
-  if (!verifyOrderSignature(orderId, paymentId, signature)) throw ApiError.badRequest('Payment could not be verified. If money was deducted, the plan activates within 5–10 minutes; otherwise contact support.');
-  const invoice = await Invoice.findOne({ orgId, razorpayOrderId: orderId, kind: 'plan' });
-  if (!invoice) throw ApiError.badRequest('This payment does not match this account’s checkout');
+async function verifyPlanOrder(
+  orgId,
+  {
+    razorpay_order_id: orderId,
+    razorpay_payment_id: paymentId,
+    razorpay_signature: signature,
+  },
+) {
+  if (!verifyOrderSignature(orderId, paymentId, signature))
+    throw ApiError.badRequest(
+      "Payment could not be verified. If money was deducted, the plan activates within 5–10 minutes; otherwise contact support.",
+    );
+  const invoice = await Invoice.findOne({
+    orgId,
+    razorpayOrderId: orderId,
+    kind: "plan",
+  });
+  if (!invoice)
+    throw ApiError.badRequest(
+      "This payment does not match this account’s checkout",
+    );
   await applyPlanOrder(orgId, invoice, paymentId);
   return Invoice.findById(invoice._id).lean();
 }
@@ -402,72 +608,135 @@ async function verifyPlanOrder(orgId, { razorpay_order_id: orderId, razorpay_pay
 /* Add-ons bought in-app (one-time Razorpay order)                     */
 /* ------------------------------------------------------------------ */
 const ADDON_RULES = {
-  extraUser: { months: 1, min: 1, max: 50, unitLabel: 'user' },
-  extraNumber: { months: 1, min: 1, max: 10, unitLabel: 'number' },
-  extraAiConversations: { months: 1, min: 1, max: 50, unitLabel: 'pack' },
-  voiceMinute: { months: null, min: 100, max: 50000, unitLabel: 'minute' },
-  leadRevival: { months: null, min: 1, max: 1, unitLabel: 'campaign' },
+  extraUser: { months: 1, min: 1, max: 50, unitLabel: "user" },
+  extraNumber: { months: 1, min: 1, max: 10, unitLabel: "number" },
+  extraAiConversations: { months: 1, min: 1, max: 50, unitLabel: "pack" },
+  voiceMinute: { months: null, min: 100, max: 50000, unitLabel: "minute" },
+  leadRevival: { months: null, min: 1, max: 1, unitLabel: "campaign" },
   // Per-email wallet recharge: quantity = number of emails. Price comes from EMAIL_COST/MARGIN_PER_EMAIL (INR only).
-  emailCredit: { months: null, min: 1000, max: 500000, unitLabel: 'email' },
+  emailCredit: { months: null, min: 1000, max: 500000, unitLabel: "email" },
 };
 
 function addonQuote(org, key, quantity) {
   const rule = ADDON_RULES[key];
-  if (!rule || !ADDONS[key]) throw ApiError.badRequest('This add-on is not available');
+  if (!rule || !ADDONS[key])
+    throw ApiError.badRequest("This add-on is not available");
   // AI calling minutes can only be recharged on plans that include AI calling (Growth and above).
-  if (key === 'voiceMinute' && org && !require('./subscription').hasFeature(org, 'aiCalling')) {
-    const need = require('../../config/plans').cheapestPlanWith('aiCalling');
-    throw new ApiError(403, `AI calling is available on ${need?.name || 'Growth'} and above`, {
-      code: 'PLAN_LIMIT',
-      key: 'feature:aiCalling',
-      feature: 'aiCalling',
-      requiredPlan: need?.code || null,
-    });
+  if (
+    key === "voiceMinute" &&
+    org &&
+    !require("./subscription").hasFeature(org, "aiCalling")
+  ) {
+    const need = require("../../config/plans").cheapestPlanWith("aiCalling");
+    throw new ApiError(
+      403,
+      `AI calling is available on ${need?.name || "Growth"} and above`,
+      {
+        code: "PLAN_LIMIT",
+        key: "feature:aiCalling",
+        feature: "aiCalling",
+        requiredPlan: need?.code || null,
+      },
+    );
   }
   // Starter and Trial have no team, so extra logins can't be bought there.
-  if (key === 'extraUser' && org && !require('./permissions').teamAvailable(org)) {
-    throw new ApiError(403, 'Team members are available on Growth and above', { code: 'PLAN_LIMIT', key: 'team', requiredPlan: 'growth' });
+  if (
+    key === "extraUser" &&
+    org &&
+    !require("./permissions").teamAvailable(org)
+  ) {
+    throw new ApiError(403, "Team members are available on Growth and above", {
+      code: "PLAN_LIMIT",
+      key: "team",
+      requiredPlan: "growth",
+    });
   }
   // Email wallet: only on plans with email campaigns; always billed in INR (+GST) from the wallet price.
-  if (key === 'emailCredit' && org && !require('./subscription').hasFeature(org, 'emailCampaigns')) {
-    const need = require('../../config/plans').cheapestPlanWith('emailCampaigns');
-    throw new ApiError(403, `Email campaigns are available on ${need?.name || 'Growth'} and above`, { code: 'PLAN_LIMIT', key: 'feature:emailCampaigns', feature: 'emailCampaigns', requiredPlan: need?.code || null });
+  if (
+    key === "emailCredit" &&
+    org &&
+    !require("./subscription").hasFeature(org, "emailCampaigns")
+  ) {
+    const need =
+      require("../../config/plans").cheapestPlanWith("emailCampaigns");
+    throw new ApiError(
+      403,
+      `Email campaigns are available on ${need?.name || "Growth"} and above`,
+      {
+        code: "PLAN_LIMIT",
+        key: "feature:emailCampaigns",
+        feature: "emailCampaigns",
+        requiredPlan: need?.code || null,
+      },
+    );
   }
-  const qty = Math.min(Math.max(Math.round(Number(quantity) || rule.min), rule.min), rule.max);
-  const currency = key === 'emailCredit' ? 'INR' : currencyOf(org);
-  const unit = key === 'emailCredit' ? require('../email/emailWallet').pricing().unitMilli / 1000 : pricing.addonPrice(key, currency);
+  const qty = Math.min(
+    Math.max(Math.round(Number(quantity) || rule.min), rule.min),
+    rule.max,
+  );
+  const currency = key === "emailCredit" ? "INR" : currencyOf(org);
+  const unit =
+    key === "emailCredit"
+      ? require("../email/emailWallet").pricing().unitMilli / 1000
+      : pricing.addonPrice(key, currency);
   const amount = Math.round(unit * qty * 100) / 100;
-  return { key, name: ADDONS[key].name, quantity: qty, unitPrice: unit, currency, amount, total: pricing.withTax(amount, currency), taxRate: pricing.taxRate(currency), months: rule.months };
+  return {
+    key,
+    name: ADDONS[key].name,
+    quantity: qty,
+    unitPrice: unit,
+    currency,
+    amount,
+    total: pricing.withTax(amount, currency),
+    taxRate: pricing.taxRate(currency),
+    months: rule.months,
+  };
 }
 
 async function createAddonOrder(orgId, { addon, quantity }, user) {
-  if (!configured()) throw ApiError.badRequest('Online payment is not set up yet. Ask our team to activate the add-on.', { code: 'BILLING_NOT_CONFIGURED' });
+  if (!configured())
+    throw ApiError.badRequest(
+      "Online payment is not set up yet. Ask our team to activate the add-on.",
+      { code: "BILLING_NOT_CONFIGURED" },
+    );
   const org = await Organization.findById(orgId).lean();
   let q = addonQuote(org, addon, quantity);
   let order;
-  const create = (qq) => rzp.post('/orders', {
-    amount: pricing.toMinor(qq.total, qq.currency),
-    currency: qq.currency,
-    receipt: `addon_${String(orgId).slice(-8)}_${Date.now()}`,
-    notes: { orgId: String(orgId), addon: qq.key, quantity: String(qq.quantity) },
-  }, { auth: auth() });
+  const create = (qq) =>
+    rzp.post(
+      "/orders",
+      {
+        amount: pricing.toMinor(qq.total, qq.currency),
+        currency: qq.currency,
+        receipt: `addon_${String(orgId).slice(-8)}_${Date.now()}`,
+        notes: {
+          orgId: String(orgId),
+          addon: qq.key,
+          quantity: String(qq.quantity),
+        },
+      },
+      { auth: auth() },
+    );
   try {
     ({ data: order } = await create(q));
   } catch (err) {
-    const desc = String(err.response?.data?.error?.description || '');
-    if (q.currency !== 'INR' && /currency/i.test(desc)) {
-      logger.warn(
-        `[billing] FALLBACK TO INR: ${q.currency} add-on order (${addon}) for org ${orgId} is being charged in INR because ` +
-          'International Payments / this currency is not enabled on the Razorpay account.',
-      );
-      q = addonQuote({ ...org, currency: 'INR' }, addon, quantity);
-      ({ data: order } = await create(q).catch((e) => { throw rzpFail(e, 'Order create failed'); }));
-    } else throw rzpFail(err, 'Order create failed');
+    const desc = String(err.response?.data?.error?.description || "");
+    if (q.currency !== "INR" && /currency/i.test(desc)) {
+      throw currencyNotEnabled(q.currency, orgId, `add-on ${addon}`);
+      // logger.warn(
+      //   `[billing] FALLBACK TO INR: ${q.currency} add-on order (${addon}) for org ${orgId} is being charged in INR because ` +
+      //     "International Payments / this currency is not enabled on the Razorpay account.",
+      // );
+      // q = addonQuote({ ...org, currency: "INR" }, addon, quantity);
+      // ({ data: order } = await create(q).catch((e) => {
+      //   throw rzpFail(e, "Order create failed");
+      // }));
+    } else throw rzpFail(err, "Order create failed");
   }
   await Invoice.create({
     orgId,
-    kind: 'addon',
-    status: 'pending',
+    kind: "addon",
+    status: "pending",
     amount: q.total,
     currency: q.currency,
     description: `${q.name} × ${q.quantity}`,
@@ -481,43 +750,74 @@ async function createAddonOrder(orgId, { addon, quantity }, user) {
     amount: order.amount,
     currency: order.currency,
     quote: q,
-    prefill: { name: user?.name || '', email: org.billingEmail || user?.email || '', contact: org.phone || '' },
+    prefill: {
+      name: user?.name || "",
+      email: org.billingEmail || user?.email || "",
+      contact: org.phone || "",
+    },
     productName: env.saas.productName,
   };
 }
 
 function verifyOrderSignature(orderId, paymentId, signature) {
   if (!env.razorpay.keySecret) return false;
-  const expected = crypto.createHmac('sha256', env.razorpay.keySecret).update(`${orderId}|${paymentId}`).digest('hex');
+  const expected = crypto
+    .createHmac("sha256", env.razorpay.keySecret)
+    .update(`${orderId}|${paymentId}`)
+    .digest("hex");
   const a = Buffer.from(expected);
-  const b = Buffer.from(String(signature || ''));
+  const b = Buffer.from(String(signature || ""));
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 /** Applies a paid add-on (idempotent per order). */
 async function grantAddon(orgId, invoice, paymentId) {
   const claimed = await Invoice.findOneAndUpdate(
-    { _id: invoice._id, status: 'pending' },
-    { $set: { status: 'paid', razorpayPaymentId: paymentId, paidAt: new Date() } },
+    { _id: invoice._id, status: "pending" },
+    {
+      $set: {
+        status: "paid",
+        razorpayPaymentId: paymentId,
+        paidAt: new Date(),
+      },
+    },
     { new: true },
   );
   if (!claimed) return false; // already applied (webhook + client both report success)
   const key = invoice.addon?.key;
   const qty = invoice.addon?.quantity || 1;
   const rule = ADDON_RULES[key] || {};
-  const expiresAt = rule.months ? new Date(Date.now() + rule.months * 31 * 86400000) : null;
-  if (key === 'emailCredit') {
+  const expiresAt = rule.months
+    ? new Date(Date.now() + rule.months * 31 * 86400000)
+    : null;
+  if (key === "emailCredit") {
     // Email wallet: credit N emails (idempotent per invoice) and resume jobs paused for an empty wallet.
-    await require('../email/emailWallet').creditRecharge(orgId, invoice._id, qty);
+    await require("../email/emailWallet").creditRecharge(
+      orgId,
+      invoice._id,
+      qty,
+    );
   } else {
-    await Organization.updateOne({ _id: orgId }, { $push: { addonGrants: { key, quantity: qty, expiresAt, paymentId } } });
+    await Organization.updateOne(
+      { _id: orgId },
+      { $push: { addonGrants: { key, quantity: qty, expiresAt, paymentId } } },
+    );
   }
-  if (key === 'leadRevival') {
+  if (key === "leadRevival") {
     try {
-      const PlatformRequest = require('../../models/PlatformRequest');
-      await PlatformRequest.create({ orgId, type: 'addon', addon: key, quantity: qty, message: 'Paid in-app — set up the lead revival campaign', status: 'open' });
+      const PlatformRequest = require("../../models/PlatformRequest");
+      await PlatformRequest.create({
+        orgId,
+        type: "addon",
+        addon: key,
+        quantity: qty,
+        message: "Paid in-app — set up the lead revival campaign",
+        status: "open",
+      });
     } catch (err) {
-      logger.warn('[billing] could not create lead revival request', { error: err.message });
+      logger.warn("[billing] could not create lead revival request", {
+        error: err.message,
+      });
     }
   }
   orgService.invalidate(orgId);
@@ -525,31 +825,50 @@ async function grantAddon(orgId, invoice, paymentId) {
   return true;
 }
 
-async function verifyAddonPayment(orgId, { razorpay_order_id: orderId, razorpay_payment_id: paymentId, razorpay_signature: signature }) {
-  if (!verifyOrderSignature(orderId, paymentId, signature)) throw ApiError.badRequest('Payment could not be verified. If money was deducted, it updates within 5–10 minutes; otherwise contact support.');
+async function verifyAddonPayment(
+  orgId,
+  {
+    razorpay_order_id: orderId,
+    razorpay_payment_id: paymentId,
+    razorpay_signature: signature,
+  },
+) {
+  if (!verifyOrderSignature(orderId, paymentId, signature))
+    throw ApiError.badRequest(
+      "Payment could not be verified. If money was deducted, it updates within 5–10 minutes; otherwise contact support.",
+    );
   const invoice = await Invoice.findOne({ orgId, razorpayOrderId: orderId });
-  if (!invoice) throw ApiError.badRequest('This payment does not match this account’s order');
+  if (!invoice)
+    throw ApiError.badRequest(
+      "This payment does not match this account’s order",
+    );
   await grantAddon(orgId, invoice, paymentId);
   return Invoice.findById(invoice._id).lean();
 }
 
 function verifySignature(paymentId, subscriptionId, signature) {
   if (!env.razorpay.keySecret) return false;
-  const expected = crypto.createHmac('sha256', env.razorpay.keySecret).update(`${paymentId}|${subscriptionId}`).digest('hex');
+  const expected = crypto
+    .createHmac("sha256", env.razorpay.keySecret)
+    .update(`${paymentId}|${subscriptionId}`)
+    .digest("hex");
   const a = Buffer.from(expected);
-  const b = Buffer.from(String(signature || ''));
+  const b = Buffer.from(String(signature || ""));
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 function periodEndFrom(cycle, fromDate = new Date()) {
   const d = new Date(fromDate);
-  if (cycle === 'annual') d.setFullYear(d.getFullYear() + 1);
+  if (cycle === "annual") d.setFullYear(d.getFullYear() + 1);
   else d.setMonth(d.getMonth() + 1);
   return d;
 }
 
 /** Marks the org paid + active on plan/cycle and resumes jobs paused by the lapse. */
-async function activate(orgId, { plan, cycle, subscriptionId, periodEnd, setupFeePaid }) {
+async function activate(
+  orgId,
+  { plan, cycle, subscriptionId, periodEnd, setupFeePaid },
+) {
   const org = await Organization.findById(orgId);
   if (!org) return null;
   const oldSub = org.razorpay?.subscriptionId;
@@ -558,14 +877,15 @@ async function activate(orgId, { plan, cycle, subscriptionId, periodEnd, setupFe
   // Callers pass the plan of the payment they verified.
   org.plan = plan || org.plan;
   org.billingCycle = cycle || org.billingCycle;
-  org.status = 'active';
+  org.status = "active";
   org.currentPeriodEnd = periodEnd || periodEndFrom(org.billingCycle);
   org.cancelAtPeriodEnd = false;
   org.suspendedReason = null;
   if (subscriptionId) {
-    org.razorpay.mode = 'subscription';
+    org.razorpay.mode = "subscription";
     org.razorpay.subscriptionId = subscriptionId;
-    if (org.razorpay.pendingSubscriptionId === subscriptionId) org.razorpay.pendingSubscriptionId = null;
+    if (org.razorpay.pendingSubscriptionId === subscriptionId)
+      org.razorpay.pendingSubscriptionId = null;
   }
   if (setupFeePaid) org.razorpay.setupFeePaid = true;
   org.pendingPlan = null;
@@ -576,40 +896,69 @@ async function activate(orgId, { plan, cycle, subscriptionId, periodEnd, setupFe
 
   // Upgrade/downgrade via a new subscription: stop billing the old one.
   if (oldSub && subscriptionId && oldSub !== subscriptionId && configured()) {
-    rzp.post(`/subscriptions/${oldSub}/cancel`, { cancel_at_cycle_end: 0 }, { auth: auth() }).catch((err) =>
-      logger.warn('[billing] Could not cancel previous subscription', { oldSub, error: err.response?.data?.error || err.message })
-    );
+    rzp
+      .post(
+        `/subscriptions/${oldSub}/cancel`,
+        { cancel_at_cycle_end: 0 },
+        { auth: auth() },
+      )
+      .catch((err) =>
+        logger.warn("[billing] Could not cancel previous subscription", {
+          oldSub,
+          error: err.response?.data?.error || err.message,
+        }),
+      );
   }
 
   await OutboundJob.updateMany(
-    { ownerId: org.ownerUserId, status: 'paused', lastError: 'Subscription inactive' },
-    { $set: { status: 'pending', lastError: null, nextRunAt: new Date() } }
+    {
+      ownerId: org.ownerUserId,
+      status: "paused",
+      lastError: "Subscription inactive",
+    },
+    { $set: { status: "pending", lastError: null, nextRunAt: new Date() } },
   ).catch(() => {});
   return org;
 }
 
 async function recordInvoice(orgId, data) {
   if (data.razorpayPaymentId) {
-    const exists = await Invoice.findOne({ razorpayPaymentId: data.razorpayPaymentId }).lean();
+    const exists = await Invoice.findOne({
+      razorpayPaymentId: data.razorpayPaymentId,
+    }).lean();
     if (exists) return exists;
   }
   const created = await Invoice.create({ orgId, ...data });
   // A NEW paid row (subscription charge, offline payment): number it and e-mail it.
   // A duplicate found above returns early, so nothing is sent twice.
-  if (created.status === 'paid') await invoicePaid(created._id);
+  if (created.status === "paid") await invoicePaid(created._id);
   return created;
 }
 
-async function verifyCheckout(orgId, { razorpay_payment_id: paymentId, razorpay_subscription_id: subscriptionId, razorpay_signature: signature }) {
-  if (!verifySignature(paymentId, subscriptionId, signature)) throw ApiError.badRequest('Payment signature could not be verified');
+async function verifyCheckout(
+  orgId,
+  {
+    razorpay_payment_id: paymentId,
+    razorpay_subscription_id: subscriptionId,
+    razorpay_signature: signature,
+  },
+) {
+  if (!verifySignature(paymentId, subscriptionId, signature))
+    throw ApiError.badRequest("Payment signature could not be verified");
   const org = await Organization.findById(orgId).lean();
   if (!org || org.razorpay?.pendingSubscriptionId !== subscriptionId) {
-    throw ApiError.badRequest('This payment does not match this account’s checkout');
+    throw ApiError.badRequest(
+      "This payment does not match this account’s checkout",
+    );
   }
-  if (!org.pendingPlan) throw ApiError.badRequest('This payment does not match this account’s checkout');
+  if (!org.pendingPlan)
+    throw ApiError.badRequest(
+      "This payment does not match this account’s checkout",
+    );
   // The quote saved at checkout (offer / coupon included) is what was charged.
   const snap = org.pendingCheckout;
-  const q = snap?.quote || quote(org, org.pendingPlan, org.pendingCycle || 'monthly');
+  const q =
+    snap?.quote || quote(org, org.pendingPlan, org.pendingCycle || "monthly");
   const used = q.coupon ? { _id: snap?.couponId, code: q.coupon.code } : null;
   const updated = await activate(orgId, {
     plan: org.pendingPlan,
@@ -621,7 +970,7 @@ async function verifyCheckout(orgId, { razorpay_payment_id: paymentId, razorpay_
     billingCycle: updated.billingCycle,
     amount: q.firstPayment,
     currency: q.currency,
-    description: `${q.planName} (${q.cycle})${used ? ` — coupon ${used.code}` : ''}`,
+    description: `${q.planName} (${q.cycle})${used ? ` — coupon ${used.code}` : ""}`,
     razorpayPaymentId: paymentId,
     razorpaySubscriptionId: subscriptionId,
     periodStart: new Date(),
@@ -634,13 +983,17 @@ async function verifyCheckout(orgId, { razorpay_payment_id: paymentId, razorpay_
 
 async function cancel(orgId) {
   const org = await Organization.findById(orgId);
-  if (!org) throw ApiError.notFound('Company not found');
+  if (!org) throw ApiError.notFound("Company not found");
   const subId = org.razorpay?.subscriptionId;
   if (subId && configured()) {
     try {
-      await rzp.post(`/subscriptions/${subId}/cancel`, { cancel_at_cycle_end: 1 }, { auth: auth() });
+      await rzp.post(
+        `/subscriptions/${subId}/cancel`,
+        { cancel_at_cycle_end: 1 },
+        { auth: auth() },
+      );
     } catch (err) {
-      throw rzpFail(err, 'Cancel failed');
+      throw rzpFail(err, "Cancel failed");
     }
   }
   org.cancelAtPeriodEnd = true;
@@ -651,17 +1004,27 @@ async function cancel(orgId) {
 
 function verifyWebhookSignature(rawBody, signature) {
   if (!env.razorpay.webhookSecret || !rawBody) return false;
-  const expected = crypto.createHmac('sha256', env.razorpay.webhookSecret).update(rawBody).digest('hex');
+  const expected = crypto
+    .createHmac("sha256", env.razorpay.webhookSecret)
+    .update(rawBody)
+    .digest("hex");
   const a = Buffer.from(expected);
-  const b = Buffer.from(String(signature || ''));
+  const b = Buffer.from(String(signature || ""));
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 async function orgForSubscription(sub) {
   if (!sub) return null;
-  const byNote = sub.notes?.orgId ? await Organization.findById(sub.notes.orgId) : null;
+  const byNote = sub.notes?.orgId
+    ? await Organization.findById(sub.notes.orgId)
+    : null;
   if (byNote) return byNote;
-  return Organization.findOne({ $or: [{ 'razorpay.subscriptionId': sub.id }, { 'razorpay.pendingSubscriptionId': sub.id }] });
+  return Organization.findOne({
+    $or: [
+      { "razorpay.subscriptionId": sub.id },
+      { "razorpay.pendingSubscriptionId": sub.id },
+    ],
+  });
 }
 
 async function handleWebhook(event) {
@@ -675,12 +1038,20 @@ async function handleWebhook(event) {
   if (!sub && orderId) {
     const invoice = await Invoice.findOne({ razorpayOrderId: orderId });
     if (invoice) {
-      if (['payment.captured', 'order.paid'].includes(type)) {
-        if (invoice.kind === 'plan') await applyPlanOrder(invoice.orgId, invoice, payment?.id || null);
+      if (["payment.captured", "order.paid"].includes(type)) {
+        if (invoice.kind === "plan")
+          await applyPlanOrder(invoice.orgId, invoice, payment?.id || null);
         else await grantAddon(invoice.orgId, invoice, payment?.id || null);
-      }
-      else if (type === 'payment.failed' && invoice.status === 'pending') {
-        await Invoice.updateOne({ _id: invoice._id }, { $set: { status: 'failed', description: `${invoice.description} — ${payment?.error_description || 'failed'}` } });
+      } else if (type === "payment.failed" && invoice.status === "pending") {
+        await Invoice.updateOne(
+          { _id: invoice._id },
+          {
+            $set: {
+              status: "failed",
+              description: `${invoice.description} — ${payment?.error_description || "failed"}`,
+            },
+          },
+        );
       }
     }
     return;
@@ -688,42 +1059,67 @@ async function handleWebhook(event) {
 
   const org = await orgForSubscription(sub);
   if (!org) {
-    logger.warn(`[billing] Razorpay webhook ${type} for unknown subscription ${sub?.id}`);
+    logger.warn(
+      `[billing] Razorpay webhook ${type} for unknown subscription ${sub?.id}`,
+    );
     return;
   }
   const isCurrent = org.razorpay?.subscriptionId === sub.id;
   const isPending = org.razorpay?.pendingSubscriptionId === sub.id;
-  const paidPlans = ['starter', 'growth', 'builder'];
+  const paidPlans = ["starter", "growth", "builder"];
 
   switch (type) {
-    case 'subscription.activated':
-    case 'subscription.charged': {
-      const periodEnd = sub.current_end ? new Date(sub.current_end * 1000) : undefined;
+    case "subscription.activated":
+    case "subscription.charged": {
+      const periodEnd = sub.current_end
+        ? new Date(sub.current_end * 1000)
+        : undefined;
       // The plan comes from the subscription that was actually paid (its notes). pendingPlan is
       // used only when this IS the subscription we are waiting for — a stale pendingPlan can
       // never activate a plan for some other subscription.
-      const notePlan = paidPlans.includes(sub.notes?.plan) ? sub.notes.plan : null;
-      const noteCycle = ['monthly', 'annual'].includes(sub.notes?.cycle) ? sub.notes.cycle : null;
-      const plan = notePlan || (isPending ? org.pendingPlan : isCurrent ? org.plan : null);
-      const cycle = noteCycle || (isPending ? org.pendingCycle : isCurrent ? org.billingCycle : null);
+      const notePlan = paidPlans.includes(sub.notes?.plan)
+        ? sub.notes.plan
+        : null;
+      const noteCycle = ["monthly", "annual"].includes(sub.notes?.cycle)
+        ? sub.notes.cycle
+        : null;
+      const plan =
+        notePlan || (isPending ? org.pendingPlan : isCurrent ? org.plan : null);
+      const cycle =
+        noteCycle ||
+        (isPending ? org.pendingCycle : isCurrent ? org.billingCycle : null);
       if (!plan || !paidPlans.includes(plan)) {
-        logger.warn(`[billing] Ignoring ${type} for subscription ${sub.id}: it does not match this company's checkout`);
+        logger.warn(
+          `[billing] Ignoring ${type} for subscription ${sub.id}: it does not match this company's checkout`,
+        );
         break;
       }
       const snap = isPending ? org.pendingCheckout : null; // read before activate() clears it
-      const updated = await activate(org._id, { plan, cycle, subscriptionId: sub.id, periodEnd, setupFeePaid: true });
-      if (payment?.id && type === 'subscription.charged') {
-        const used = snap?.quote?.coupon ? { _id: snap.couponId, code: snap.quote.coupon.code } : null;
+      const updated = await activate(org._id, {
+        plan,
+        cycle,
+        subscriptionId: sub.id,
+        periodEnd,
+        setupFeePaid: true,
+      });
+      if (payment?.id && type === "subscription.charged") {
+        const used = snap?.quote?.coupon
+          ? { _id: snap.couponId, code: snap.quote.coupon.code }
+          : null;
         const inv = await recordInvoice(org._id, {
           plan: updated.plan,
           billingCycle: updated.billingCycle,
-          amount: (payment.amount || 0) / (pricing.MINOR_UNIT[payment.currency] || 100),
-          currency: payment.currency || 'INR',
+          amount:
+            (payment.amount || 0) /
+            (pricing.MINOR_UNIT[payment.currency] || 100),
+          currency: payment.currency || "INR",
           description: `${getPlan(updated.plan).name} (${updated.billingCycle})`,
           razorpayPaymentId: payment.id,
           razorpayInvoiceId: payment.invoice_id || null,
           razorpaySubscriptionId: sub.id,
-          periodStart: sub.current_start ? new Date(sub.current_start * 1000) : null,
+          periodStart: sub.current_start
+            ? new Date(sub.current_start * 1000)
+            : null,
           periodEnd,
           ...(snap?.quote ? pricingFields(snap.quote, used) : {}),
         });
@@ -731,32 +1127,34 @@ async function handleWebhook(event) {
       }
       break;
     }
-    case 'subscription.pending':
-    case 'subscription.halted':
+    case "subscription.pending":
+    case "subscription.halted":
       if (isCurrent) {
-        org.status = 'past_due';
+        org.status = "past_due";
         await org.save();
       }
       break;
-    case 'subscription.cancelled':
-    case 'subscription.completed':
+    case "subscription.cancelled":
+    case "subscription.completed":
       if (isPending) await clearPending(org._id); // checkout that never completed
       if (isCurrent) {
-        org.status = 'cancelled';
+        org.status = "cancelled";
         org.cancelAtPeriodEnd = false;
         await org.save();
       }
       break;
-    case 'payment.failed':
+    case "payment.failed":
       if (isPending) await clearPending(org._id);
       if (payment?.id) {
         await recordInvoice(org._id, {
           plan: org.plan,
           billingCycle: org.billingCycle,
-          amount: (payment.amount || 0) / (pricing.MINOR_UNIT[payment.currency] || 100),
-          currency: payment.currency || 'INR',
-          status: 'failed',
-          description: payment.error_description || 'Payment failed',
+          amount:
+            (payment.amount || 0) /
+            (pricing.MINOR_UNIT[payment.currency] || 100),
+          currency: payment.currency || "INR",
+          status: "failed",
+          description: payment.error_description || "Payment failed",
           razorpayPaymentId: payment.id,
           razorpaySubscriptionId: sub?.id || null,
         });
@@ -772,7 +1170,14 @@ async function handleWebhook(event) {
 async function clearPending(orgId) {
   await Organization.updateOne(
     { _id: orgId },
-    { $set: { pendingPlan: null, pendingCycle: null, pendingCheckout: null, 'razorpay.pendingSubscriptionId': null } },
+    {
+      $set: {
+        pendingPlan: null,
+        pendingCycle: null,
+        pendingCheckout: null,
+        "razorpay.pendingSubscriptionId": null,
+      },
+    },
   );
   orgService.invalidate(orgId);
 }
@@ -784,16 +1189,34 @@ async function clearPending(orgId) {
 async function abandonCheckout(orgId, { orderId, subscriptionId } = {}) {
   const org = await Organization.findById(orgId).lean();
   if (!org) return { cleared: false };
-  if (subscriptionId && org.razorpay?.pendingSubscriptionId === subscriptionId) {
+  if (
+    subscriptionId &&
+    org.razorpay?.pendingSubscriptionId === subscriptionId
+  ) {
     await clearPending(orgId);
     if (configured()) {
-      rzp.post(`/subscriptions/${subscriptionId}/cancel`, { cancel_at_cycle_end: 0 }, { auth: auth() }).catch((err) =>
-        logger.warn('[billing] Could not cancel the abandoned subscription', { subscriptionId, error: err.response?.data?.error || err.message }));
+      rzp
+        .post(
+          `/subscriptions/${subscriptionId}/cancel`,
+          { cancel_at_cycle_end: 0 },
+          { auth: auth() },
+        )
+        .catch((err) =>
+          logger.warn("[billing] Could not cancel the abandoned subscription", {
+            subscriptionId,
+            error: err.response?.data?.error || err.message,
+          }),
+        );
     }
     return { cleared: true };
   }
   if (orderId && !org.razorpay?.pendingSubscriptionId) {
-    const invoice = await Invoice.findOne({ orgId, razorpayOrderId: orderId, kind: 'plan', status: 'pending' }).lean();
+    const invoice = await Invoice.findOne({
+      orgId,
+      razorpayOrderId: orderId,
+      kind: "plan",
+      status: "pending",
+    }).lean();
     if (invoice && org.pendingPlan === invoice.plan) {
       await clearPending(orgId);
       return { cleared: true };
@@ -803,17 +1226,28 @@ async function abandonCheckout(orgId, { orderId, subscriptionId } = {}) {
 }
 
 /** Platform admin: record an offline payment (UPI / bank transfer / cheque). */
-async function recordOfflinePayment(orgId, { plan, cycle = 'monthly', amount, note, includesSetup = false }) {
+async function recordOfflinePayment(
+  orgId,
+  { plan, cycle = "monthly", amount, note, includesSetup = false },
+) {
   const org = await Organization.findById(orgId).lean();
-  if (!org) throw ApiError.notFound('Company not found');
-  const from = org.currentPeriodEnd && new Date(org.currentPeriodEnd) > new Date() ? new Date(org.currentPeriodEnd) : new Date();
+  if (!org) throw ApiError.notFound("Company not found");
+  const from =
+    org.currentPeriodEnd && new Date(org.currentPeriodEnd) > new Date()
+      ? new Date(org.currentPeriodEnd)
+      : new Date();
   const periodEnd = periodEndFrom(cycle, from);
-  const updated = await activate(orgId, { plan: plan || org.plan, cycle, periodEnd, setupFeePaid: includesSetup || org.razorpay?.setupFeePaid });
+  const updated = await activate(orgId, {
+    plan: plan || org.plan,
+    cycle,
+    periodEnd,
+    setupFeePaid: includesSetup || org.razorpay?.setupFeePaid,
+  });
   await recordInvoice(orgId, {
     plan: updated.plan,
     billingCycle: cycle,
     amount: Number(amount) || 0,
-    description: note ? `Offline: ${note}` : 'Offline payment',
+    description: note ? `Offline: ${note}` : "Offline payment",
     periodStart: from,
     periodEnd,
   });
@@ -841,5 +1275,5 @@ module.exports = {
   recordInvoice,
   sendInvoiceEmail: invoiceService.sendInvoiceEmail,
   activate,
-  withGst: (inr) => pricing.withTax(inr, 'INR'),
+  withGst: (inr) => pricing.withTax(inr, "INR"),
 };

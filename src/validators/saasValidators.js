@@ -4,9 +4,18 @@ const { z } = require("zod");
 const orgRoles = z.enum(["agent"]);
 const permissionsSchema = z
   .object({
-    dashboard: z.boolean(), leads: z.boolean(), inbox: z.boolean(), whatsappLeads: z.boolean(),
-    siteVisits: z.boolean(), followUps: z.boolean(), properties: z.boolean(),
-    leadCreate: z.boolean(), leadImport: z.boolean(), leadEdit: z.boolean(), leadDelete: z.boolean(), chatReply: z.boolean(),
+    dashboard: z.boolean(),
+    leads: z.boolean(),
+    inbox: z.boolean(),
+    whatsappLeads: z.boolean(),
+    siteVisits: z.boolean(),
+    followUps: z.boolean(),
+    properties: z.boolean(),
+    leadCreate: z.boolean(),
+    leadImport: z.boolean(),
+    leadEdit: z.boolean(),
+    leadDelete: z.boolean(),
+    chatReply: z.boolean(),
     showFullPhone: z.boolean(),
   })
   .partial()
@@ -20,6 +29,7 @@ const updateOrgSchema = z.object({
     city: z.string().trim().max(80).optional(),
     businessType: z.enum(["broker", "agency", "builder", "other"]).optional(),
     gstin: z.string().trim().max(20).optional(),
+    taxId: z.string().trim().max(30).optional(),
     billingEmail: z.string().email().optional().or(z.literal("")),
     phone: z.string().trim().max(20).optional(),
     country: z.string().trim().toUpperCase().max(8).optional(),
@@ -30,7 +40,10 @@ const countryCode = z
   .string()
   .trim()
   .toUpperCase()
-  .refine((c) => require("../config/countries").isCountryCode(c), "Choose a valid country");
+  .refine(
+    (c) => require("../config/countries").isCountryCode(c),
+    "Choose a valid country",
+  );
 
 // Onboarding wizard — final submit (PATCH /api/org/profile).
 const orgProfileSchema = z.object({
@@ -122,17 +135,27 @@ const manualConnectSchema = z.object({
   body: z.object({
     // Lenient on input (people paste with spaces / "Bearer " / quotes); the
     // service cleans and validates properly with friendly messages.
-    accessToken: z.string().trim().min(20, "The access token looks incomplete — paste the full token").max(2000),
+    accessToken: z
+      .string()
+      .trim()
+      .min(20, "The access token looks incomplete — paste the full token")
+      .max(2000),
     phoneNumberId: z
       .string()
       .trim()
       .transform((v) => v.replace(/\D/g, ""))
-      .refine((v) => v.length >= 8, "Invalid Phone Number ID (digits only, from WhatsApp Manager → API Setup)"),
+      .refine(
+        (v) => v.length >= 8,
+        "Invalid Phone Number ID (digits only, from WhatsApp Manager → API Setup)",
+      ),
     businessAccountId: z
       .string()
       .trim()
       .transform((v) => v.replace(/\D/g, ""))
-      .refine((v) => v.length >= 8, "Invalid WhatsApp Business Account ID (digits only)"),
+      .refine(
+        (v) => v.length >= 8,
+        "Invalid WhatsApp Business Account ID (digits only)",
+      ),
   }),
 });
 
@@ -188,7 +211,9 @@ const bulkInviteSchema = z.object({
           phone: z.string().trim().max(20).optional().or(z.literal("")),
           orgRole: orgRoles.default("agent"),
           permissions: permissionsSchema.optional(),
-          password: strongPassword.optional().or(z.literal("").transform(() => undefined)),
+          password: strongPassword
+            .optional()
+            .or(z.literal("").transform(() => undefined)),
         }),
       )
       .min(1, "Add at least one teammate")
@@ -218,29 +243,56 @@ const memberIdSchema = z.object({
 const couponCodeField = z.string().trim().min(1).max(40);
 
 const checkoutSchema = z.object({
-  body: z.object({ plan: planCode, cycle: cycle.default("monthly"), coupon: couponCodeField.optional() }),
+  body: z.object({
+    plan: planCode,
+    cycle: cycle.default("monthly"),
+    coupon: couponCodeField.optional(),
+  }),
 });
 
 const quoteSchema = z.object({
-  query: z.object({ plan: planCode, cycle: cycle.default("monthly"), coupon: couponCodeField.optional() }),
+  query: z.object({
+    plan: planCode,
+    cycle: cycle.default("monthly"),
+    coupon: couponCodeField.optional(),
+  }),
 });
 
 // GET (query) or POST (body) /api/billing/coupon/validate — the controller reads whichever carries the data.
 const couponValidateSchema = z.object({
-  body: z.object({ code: couponCodeField, plan: planCode, cycle: cycle.default("monthly") }),
+  body: z.object({
+    code: couponCodeField,
+    plan: planCode,
+    cycle: cycle.default("monthly"),
+  }),
 });
 const couponValidateQuerySchema = z.object({
-  query: z.object({ code: couponCodeField, plan: planCode, cycle: cycle.default("monthly") }),
+  query: z.object({
+    code: couponCodeField,
+    plan: planCode,
+    cycle: cycle.default("monthly"),
+  }),
 });
 
 const checkoutAbandonSchema = z.object({
-  body: z.object({ orderId: z.string().max(60).optional(), subscriptionId: z.string().max(60).optional() }),
+  body: z.object({
+    orderId: z.string().max(60).optional(),
+    subscriptionId: z.string().max(60).optional(),
+  }),
 });
 
 /* ---- Platform (admin panel): coupons + plan offers ---- */
-const isoDate = z.preprocess((v) => (v === "" || v === undefined ? null : v), z.coerce.date().nullable());
+const isoDate = z.preprocess(
+  (v) => (v === "" || v === undefined ? null : v),
+  z.coerce.date().nullable(),
+);
 const couponBody = z.object({
-  code: z.string().trim().min(3).max(40).regex(/^[A-Za-z0-9_-]+$/, "Use letters, numbers, - or _ only"),
+  code: z
+    .string()
+    .trim()
+    .min(3)
+    .max(40)
+    .regex(/^[A-Za-z0-9_-]+$/, "Use letters, numbers, - or _ only"),
   description: z.string().max(200).optional(),
   type: z.enum(["percent", "flat"]),
   value: z.number().positive(),
@@ -255,17 +307,47 @@ const couponBody = z.object({
   appliesTo: z.enum(["first", "all"]).optional(),
 });
 const couponRules = (b, ctx) => {
-  if (b.type === "percent" && b.value !== undefined && b.value > 100) ctx.addIssue({ code: "custom", path: ["value"], message: "A percent coupon can be at most 100" });
-  if (b.type === "flat" && !b.currency) ctx.addIssue({ code: "custom", path: ["currency"], message: "A flat coupon needs a currency" });
-  if (b.validFrom && b.validUntil && b.validFrom > b.validUntil) ctx.addIssue({ code: "custom", path: ["validUntil"], message: "validUntil must be after validFrom" });
+  if (b.type === "percent" && b.value !== undefined && b.value > 100)
+    ctx.addIssue({
+      code: "custom",
+      path: ["value"],
+      message: "A percent coupon can be at most 100",
+    });
+  if (b.type === "flat" && !b.currency)
+    ctx.addIssue({
+      code: "custom",
+      path: ["currency"],
+      message: "A flat coupon needs a currency",
+    });
+  if (b.validFrom && b.validUntil && b.validFrom > b.validUntil)
+    ctx.addIssue({
+      code: "custom",
+      path: ["validUntil"],
+      message: "validUntil must be after validFrom",
+    });
 };
-const couponCreateSchema = z.object({ body: couponBody.superRefine(couponRules) });
+const couponCreateSchema = z.object({
+  body: couponBody.superRefine(couponRules),
+});
 const couponUpdateSchema = z.object({
   params: z.object({ id: z.string().regex(/^[a-f\d]{24}$/i) }),
-  body: couponBody.omit({ code: true }).partial().superRefine((b, ctx) => {
-    if (b.type === "percent" && b.value !== undefined && b.value > 100) ctx.addIssue({ code: "custom", path: ["value"], message: "A percent coupon can be at most 100" });
-    if (b.validFrom && b.validUntil && b.validFrom > b.validUntil) ctx.addIssue({ code: "custom", path: ["validUntil"], message: "validUntil must be after validFrom" });
-  }),
+  body: couponBody
+    .omit({ code: true })
+    .partial()
+    .superRefine((b, ctx) => {
+      if (b.type === "percent" && b.value !== undefined && b.value > 100)
+        ctx.addIssue({
+          code: "custom",
+          path: ["value"],
+          message: "A percent coupon can be at most 100",
+        });
+      if (b.validFrom && b.validUntil && b.validFrom > b.validUntil)
+        ctx.addIssue({
+          code: "custom",
+          path: ["validUntil"],
+          message: "validUntil must be after validFrom",
+        });
+    }),
 });
 const planOfferSetSchema = z.object({
   body: z.object({
@@ -435,16 +517,24 @@ const ticketReplySchema = z.object({
   body: z.object({
     message: z.string().trim().min(1).max(5000),
     internal: z.boolean().optional(),
-    status: z.enum(["open", "in_progress", "waiting_customer", "resolved", "closed"]).optional(),
+    status: z
+      .enum(["open", "in_progress", "waiting_customer", "resolved", "closed"])
+      .optional(),
   }),
 });
 
 const ticketUpdateSchema = z.object({
   params: z.object({ id: z.string().regex(/^[a-f\d]{24}$/i) }),
   body: z.object({
-    status: z.enum(["open", "in_progress", "waiting_customer", "resolved", "closed"]).optional(),
+    status: z
+      .enum(["open", "in_progress", "waiting_customer", "resolved", "closed"])
+      .optional(),
     priority: z.enum(["low", "normal", "high", "urgent"]).optional(),
-    assignedTo: z.string().regex(/^[a-f\d]{24}$/i).nullable().optional(),
+    assignedTo: z
+      .string()
+      .regex(/^[a-f\d]{24}$/i)
+      .nullable()
+      .optional(),
   }),
 });
 

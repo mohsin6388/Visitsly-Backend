@@ -26,17 +26,35 @@ const PAID_PLANS = ["starter", "growth", "builder"];
 const DEFAULTS = {
   INR: {
     plans: { starter: 3999, growth: 7999, builder: 17999 },
-    addons: { extraUser: 699, extraNumber: 1499, extraAiConversations: 750, voiceMinute: 7, leadRevival: 9999 },
+    addons: {
+      extraUser: 699,
+      extraNumber: 1499,
+      extraAiConversations: 750,
+      voiceMinute: 7,
+      leadRevival: 9999,
+    },
     tax: 0.18,
   },
   AED: {
     plans: { starter: 249, growth: 499, builder: 999 },
-    addons: { extraUser: 35, extraNumber: 69, extraAiConversations: 39, voiceMinute: 0.45, leadRevival: 479 },
-    tax: 0,
+    addons: {
+      extraUser: 35,
+      extraNumber: 69,
+      extraAiConversations: 39,
+      voiceMinute: 0.45,
+      leadRevival: 479,
+    },
+    tax: 0.05,
   },
   USD: {
     plans: { starter: 69, growth: 149, builder: 299 },
-    addons: { extraUser: 9, extraNumber: 19, extraAiConversations: 10, voiceMinute: 0.12, leadRevival: 129 },
+    addons: {
+      extraUser: 9,
+      extraNumber: 19,
+      extraAiConversations: 10,
+      voiceMinute: 0.12,
+      leadRevival: 129,
+    },
     tax: 0,
   },
 };
@@ -76,10 +94,15 @@ function buildBook() {
     .map((c) => c.trim().toUpperCase())
     .filter(Boolean);
   const currencies = requested.filter((c) => DEFAULTS[c]);
-  for (const c of requested) if (!DEFAULTS[c]) warn(`SUPPORTED_CURRENCIES: ${c} is not supported (only INR, AED, USD) — ignored`);
+  for (const c of requested)
+    if (!DEFAULTS[c])
+      warn(
+        `SUPPORTED_CURRENCIES: ${c} is not supported (only INR, AED, USD) — ignored`,
+      );
   if (!currencies.includes("INR")) {
     // INR is the settlement currency and the Razorpay fallback; always keep it.
-    if (process.env.SUPPORTED_CURRENCIES) warn("SUPPORTED_CURRENCIES must include INR — added it");
+    if (process.env.SUPPORTED_CURRENCIES)
+      warn("SUPPORTED_CURRENCIES must include INR — added it");
     currencies.unshift("INR");
   }
 
@@ -100,7 +123,10 @@ function buildBook() {
     for (const [key, envName] of Object.entries(ADDON_ENV)) {
       addons[key] = readNumber(`PRICE_${cur}_ADDON_${envName}`, d.addons[key]);
     }
-    const tax = readNumber(`TAX_RATE_${cur}`, d.tax, { positive: false, max: 0.99 });
+    const tax = readNumber(`TAX_RATE_${cur}`, d.tax, {
+      positive: false,
+      max: 0.99,
+    });
     book[cur] = { plans, addons, tax };
   }
 
@@ -111,23 +137,36 @@ function buildBook() {
       for (const [country, cur] of Object.entries(parsed || {})) {
         const c = String(cur).toUpperCase();
         if (book[c]) countryCurrency[String(country).toUpperCase()] = c;
-        else warn(`COUNTRY_CURRENCY_JSON: ${country} → ${cur} is not a supported currency — ignored`);
+        else
+          warn(
+            `COUNTRY_CURRENCY_JSON: ${country} → ${cur} is not a supported currency — ignored`,
+          );
       }
     } catch (err) {
-      warn(`COUNTRY_CURRENCY_JSON is not valid JSON (${err.message}) — ignored`);
+      warn(
+        `COUNTRY_CURRENCY_JSON is not valid JSON (${err.message}) — ignored`,
+      );
     }
   }
   return { currencies, book, months, countryCurrency };
 }
 
-const { currencies: SUPPORTED_CURRENCIES, book: BOOK, months: ANNUAL_MONTHS_CHARGED, countryCurrency: COUNTRY_CURRENCY } = buildBook();
+const {
+  currencies: SUPPORTED_CURRENCIES,
+  book: BOOK,
+  months: ANNUAL_MONTHS_CHARGED,
+  countryCurrency: COUNTRY_CURRENCY,
+} = buildBook();
 
 /** Logged once at startup (server.js) so a typo in .env is visible. */
 function logPricingWarnings() {
   for (const w of warnings) logger.warn(`[pricing] ${w}`);
   logger.info(
     `[pricing] Currencies ${SUPPORTED_CURRENCIES.join(", ")} · ` +
-      SUPPORTED_CURRENCIES.map((c) => `${c} ${PAID_PLANS.map((p) => BOOK[c].plans[p].monthly).join("/")}`).join(" · "),
+      SUPPORTED_CURRENCIES.map(
+        (c) =>
+          `${c} ${PAID_PLANS.map((p) => BOOK[c].plans[p].monthly).join("/")}`,
+      ).join(" · "),
   );
 }
 
@@ -156,8 +195,20 @@ function taxRate(currency) {
 function planPrice(planCode, currency = "INR") {
   const cur = supported(currency) ? currency : "INR";
   const row = BOOK[cur].plans[planCode];
-  if (!row) return { monthly: null, annual: null, setupFee: 0, currency: cur, customPricing: planCode === "enterprise" };
-  return { monthly: row.monthly, annual: row.annual, setupFee: 0, currency: cur };
+  if (!row)
+    return {
+      monthly: null,
+      annual: null,
+      setupFee: 0,
+      currency: cur,
+      customPricing: planCode === "enterprise",
+    };
+  return {
+    monthly: row.monthly,
+    annual: row.annual,
+    setupFee: 0,
+    currency: cur,
+  };
 }
 
 function addonPrice(key, currency = "INR") {
@@ -198,11 +249,20 @@ function plansIn(currency, publicPlans) {
 function addonsIn(currency) {
   const { ADDONS } = require("./plans");
   const cur = supported(currency) ? currency : "INR";
-  return Object.fromEntries(Object.entries(ADDONS).filter(([k]) => k !== "emailCredit").map(([k, a]) => [k, { ...a, price: addonPrice(k, cur), currency: cur }]));
+  return Object.fromEntries(
+    Object.entries(ADDONS)
+      .filter(([k]) => k !== "emailCredit")
+      .map(([k, a]) => [k, { ...a, price: addonPrice(k, cur), currency: cur }]),
+  );
 }
 
 /** Full country list for dropdowns: [code, name, currency, dialCode]. */
-const COUNTRIES = COUNTRY_LIST.map(([code, name, dial]) => [code, name, currencyForCountry(code), dial]);
+const COUNTRIES = COUNTRY_LIST.map(([code, name, dial]) => [
+  code,
+  name,
+  currencyForCountry(code),
+  dial,
+]);
 
 module.exports = {
   COUNTRIES,

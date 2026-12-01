@@ -34,6 +34,7 @@ const organizationSchema = new Schema(
       default: "broker",
     },
     gstin: { type: String, trim: true, default: "" },
+    taxId: { type: String, trim: true, default: "" },
     billingEmail: { type: String, trim: true, lowercase: true, default: "" },
     phone: { type: String, trim: true, default: "" },
 
@@ -66,7 +67,11 @@ const organizationSchema = new Schema(
       pendingSubscriptionId: { type: String, default: null, index: true },
       setupFeePaid: { type: Boolean, default: false },
       // 'subscription' = auto-renewing; 'order' = paid per period (renew on the Billing page).
-      mode: { type: String, enum: ["subscription", "order", null], default: null },
+      mode: {
+        type: String,
+        enum: ["subscription", "order", null],
+        default: null,
+      },
     },
     // Platform admin can give a customer custom limits (null = unlimited).
     limitOverrides: { type: Schema.Types.Mixed, default: {} },
@@ -113,18 +118,25 @@ const organizationSchema = new Schema(
         type: [
           new Schema(
             {
-              component: { type: String, enum: ['header', 'body'] },
+              component: { type: String, enum: ["header", "body"] },
               key: { type: String },
-              source: { type: String, enum: ['name', 'phone', 'email', 'company', 'fixed'] },
-              value: { type: String, default: '' },
+              source: {
+                type: String,
+                enum: ["name", "phone", "email", "company", "fixed"],
+              },
+              value: { type: String, default: "" },
             },
-            { _id: false }
+            { _id: false },
           ),
         ],
         default: [],
       },
       openingTemplateSelectedAt: { type: Date, default: null },
-      openingTemplateSelectedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+      openingTemplateSelectedBy: {
+        type: Schema.Types.ObjectId,
+        ref: "User",
+        default: null,
+      },
       connectedAt: { type: Date, default: null },
       lastError: { type: String, default: null },
       lastErrorCode: { type: String, default: null },
@@ -328,6 +340,8 @@ const organizationSchema = new Schema(
     // because the currency decides what Razorpay charges.
     country: { type: String, default: "IN" },
     currency: { type: String, default: "INR" },
+    // Optional IANA timezone. Khali ho to market ka default (IN: Asia/Kolkata).
+    timezone: { type: String },
 
     // Paid add-ons bought in-app (expire after their period).
     addonGrants: [

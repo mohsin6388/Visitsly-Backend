@@ -1,11 +1,37 @@
 const Lead = require("../../models/Lead");
 const User = require("../../models/User");
 const env = require("../../config/env");
-const { getPlan, limitsFor, featuresFor, RECOMMENDED_PLAN } = require("../../config/plans");
-const { subscriptionState, bulkUsedFor, usedForLimit, voiceUsage } = require("./subscription");
+const {
+  getPlan,
+  limitsFor,
+  featuresFor,
+  RECOMMENDED_PLAN,
+} = require("../../config/plans");
+const {
+  subscriptionState,
+  bulkUsedFor,
+  usedForLimit,
+  voiceUsage,
+} = require("./subscription");
 const { usageFor } = require("./orgService");
 const { publicView } = require("./whatsappConnect");
 const billing = require("./billingService");
+const { getMarket } = require("../../config/markets");
+
+function marketView(org) {
+  const m = getMarket(org.country);
+  return {
+    code: m.code,
+    currency: m.currency,
+    timezone: org.timezone || m.timezone,
+    locale: m.locale,
+    taxLabel: m.taxLabel,
+    taxIdLabel: m.taxIdLabel,
+    complianceLabel: m.complianceLabel,
+    dndLabel: m.dndLabel,
+    portals: m.portals,
+  };
+}
 
 function onboardingView(org) {
   const o = org.onboarding || {};
@@ -40,6 +66,7 @@ async function orgSummary(org) {
     city: org.city || "",
     businessType: org.businessType || "broker",
     gstin: org.gstin || "",
+    taxId: org.taxId || "",
     billingEmail: org.billingEmail || "",
     phone: org.phone || "",
     plan: plan.code,
@@ -52,7 +79,7 @@ async function orgSummary(org) {
     currentPeriodEnd: org.currentPeriodEnd,
     cancelAtPeriodEnd: !!org.cancelAtPeriodEnd,
     priceOverride: org.priceOverride || null,
-    country: org.country || 'IN',
+    country: org.country || "IN",
     currency: billing.currencyOf(org),
     limits: limitsFor(org),
     features: featuresFor(org),
@@ -62,7 +89,11 @@ async function orgSummary(org) {
       users,
       bulkMessages: bulkUsedFor(org),
       // Trial: totals for the whole trial; paid plans: this month.
-      aiConversations: usedForLimit(org, "aiConversations", usage.aiConversations),
+      aiConversations: usedForLimit(
+        org,
+        "aiConversations",
+        usage.aiConversations,
+      ),
       campaigns: usedForLimit(org, "campaignsPerMonth", usage.campaigns),
     },
     voiceUsage: voiceUsage(org),
@@ -98,6 +129,7 @@ async function orgSummary(org) {
     productName: org.branding?.productName || env.saas.productName,
     sales: { phone: env.saas.salesPhone, email: env.saas.salesEmail },
     createdAt: org.createdAt,
+    market: marketView(org),
   };
 }
 

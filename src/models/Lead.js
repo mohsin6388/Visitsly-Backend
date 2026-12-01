@@ -1,14 +1,26 @@
-const mongoose = require('mongoose');
+const mongoose = require("mongoose");
 const { Schema } = mongoose;
 
 const LEAD_STATUSES = [
-  'new', 'contacted', 'qualified', 'hot', 'warm', 'cold',
-  'site_visit', 'closed', 'lost',
+  "new",
+  "contacted",
+  "qualified",
+  "hot",
+  "warm",
+  "cold",
+  "site_visit",
+  "closed",
+  "lost",
 ];
 
 const leadSchema = new Schema(
   {
-    ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true }, // broker
+    ownerId: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+      index: true,
+    }, // broker
     // organizationId: { type: Schema.Types.ObjectId, required: true, index: true },
 
     name: { type: String, required: true, trim: true },
@@ -26,12 +38,12 @@ const leadSchema = new Schema(
     budgetMax: { type: Number, default: null },
     occupation: { type: String, trim: true },
     age: { type: Number, default: null },
-    source: { type: String, trim: true, default: 'manual' },
+    source: { type: String, trim: true, default: "manual" },
     notes: { type: String, trim: true },
     requirements: { type: String, trim: true },
 
     tags: [{ type: String, trim: true }],
-    status: { type: String, enum: LEAD_STATUSES, default: 'new', index: true },
+    status: { type: String, enum: LEAD_STATUSES, default: "new", index: true },
     leadScore: { type: Number, default: 0, min: 0, max: 100 },
     hotAlertSentAt: { type: Date, default: null },
     // Customer asked us to stop messaging (STOP / unsubscribe). Campaigns,
@@ -45,13 +57,34 @@ const leadSchema = new Schema(
     // ---- AI calling queue (AI calling → Leads) ----
     aiCall: {
       // queued → calling → done (answered) / missed / failed; cancelled = removed from the queue
-      status: { type: String, enum: ['queued', 'calling', 'done', 'missed', 'failed', 'cancelled', null], default: null, index: true },
+      status: {
+        type: String,
+        enum: [
+          "queued",
+          "calling",
+          "done",
+          "missed",
+          "failed",
+          "cancelled",
+          null,
+        ],
+        default: null,
+        index: true,
+      },
       queuedAt: { type: Date, default: null },
       lastCallAt: { type: Date, default: null },
-      lastCallId: { type: Schema.Types.ObjectId, ref: 'CallLog', default: null },
+      lastCallId: {
+        type: Schema.Types.ObjectId,
+        ref: "CallLog",
+        default: null,
+      },
       calls: { type: Number, default: 0 },
       outcome: { type: String, default: null },
-      rating: { type: String, enum: ['hot', 'warm', 'cold', 'not_interested', null], default: null }, // AI's read of the customer after the call
+      rating: {
+        type: String,
+        enum: ["hot", "warm", "cold", "not_interested", null],
+        default: null,
+      }, // AI's read of the customer after the call
       error: { type: String, default: null },
       // Planned call-back / retry: a queued lead is only called once this time has passed.
       nextCallAt: { type: Date, default: null },
@@ -60,14 +93,31 @@ const leadSchema = new Schema(
       // Unanswered-call retries already made for the current attempt (max 1).
       retries: { type: Number, default: 0 },
     },
+    // UAE DNCR check result, 7 din cache (see voice/callPolicy.js).
+    dncr: {
+      status: { type: Boolean, default: null },
+      checkedAt: { type: Date, default: null },
+    },
     // India DND (TRAI) check result, cached for 7 days (see voice/callPolicy.js).
     dnd: {
       status: { type: Boolean, default: null },
       checkedAt: { type: Date, default: null },
     },
 
-    duplicateOf: { type: Schema.Types.ObjectId, ref: 'Lead', default: null },
-    assignedTo: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    // Consent record (optional). Purane leads par ye field nahi hota. Legal use: verify with local counsel.
+    // status: 'enquiry' (lead ne khud enquiry bheji) | 'unverified' (import) | 'explicit' (future use)
+    consent: {
+      status: {
+        type: String,
+        enum: ["enquiry", "unverified", "explicit", null],
+      },
+      source: { type: String },
+      text: { type: String },
+      at: { type: Date },
+    },
+
+    duplicateOf: { type: Schema.Types.ObjectId, ref: "Lead", default: null },
+    assignedTo: { type: Schema.Types.ObjectId, ref: "User", default: null },
     assignedAt: { type: Date, default: null },
 
     // ---- Lead capture (website form, portals, Meta / Google lead ads) ----
@@ -78,14 +128,19 @@ const leadSchema = new Schema(
     externalId: { type: String, default: null }, // e.g. Meta leadgen_id (dedupe retries)
 
     // ---- Channel partner (broker) who registered this lead with a builder ----
-    channelPartnerId: { type: Schema.Types.ObjectId, ref: 'ChannelPartner', default: null, index: true },
+    channelPartnerId: {
+      type: Schema.Types.ObjectId,
+      ref: "ChannelPartner",
+      default: null,
+      index: true,
+    },
     cpProtectedUntil: { type: Date, default: null },
 
     // ---- Deal ----
     bookedAt: { type: Date, default: null },
     dealValue: { type: Number, default: null },
   },
-  { timestamps: true }
+  { timestamps: true },
 );
 
 // A phone number must be unique per broker (not globally) - two different
@@ -94,7 +149,11 @@ const leadSchema = new Schema(
 // should migrate the old ownerId_1_phone_1 unique index as documented in README.
 leadSchema.index(
   { ownerId: 1, phone: 1 },
-  { unique: true, partialFilterExpression: { phone: { $type: "string" } }, name: "owner_phone_unique_nonempty" },
+  {
+    unique: true,
+    partialFilterExpression: { phone: { $type: "string" } },
+    name: "owner_phone_unique_nonempty",
+  },
 );
 leadSchema.index({ ownerId: 1, email: 1 });
 leadSchema.index({ ownerId: 1, status: 1 });
@@ -104,8 +163,8 @@ leadSchema.index({ ownerId: 1, source: 1, createdAt: -1 });
 leadSchema.index({ ownerId: 1, externalId: 1 });
 leadSchema.index({ ownerId: 1, createdAt: -1 });
 leadSchema.index({ ownerId: 1, status: 1, createdAt: -1 });
-leadSchema.index({ name: 'text', notes: 'text', requirements: 'text' });
+leadSchema.index({ name: "text", notes: "text", requirements: "text" });
 
 leadSchema.statics.STATUSES = LEAD_STATUSES;
 
-module.exports = mongoose.model('Lead', leadSchema);
+module.exports = mongoose.model("Lead", leadSchema);

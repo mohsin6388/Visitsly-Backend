@@ -158,6 +158,13 @@ async function captureLead(input) {
       channelPartnerId: input.channelPartnerId || null,
       cpProtectedUntil: input.cpProtectedUntil || null,
       tags: [input.source || "website_form"],
+      // Consent record: portal / form / inbound enquiry = 'enquiry'. Verify with local counsel.
+      consent: {
+        status: (input.consent && input.consent.status) || "enquiry",
+        source: clean(input.source, 60) || "website_form",
+        text: clean(input.consent && input.consent.text, 1000) || null,
+        at: new Date(),
+      },
     });
   } catch (err) {
     if (err.code === 11000) return captureLead(input); // concurrent duplicate — merge path
@@ -190,7 +197,21 @@ async function captureLead(input) {
   if (phone && org.leadCapture?.autoWhatsapp !== false) {
     try {
       const { enqueueLeads } = require("../queue/outboundQueue");
-      await enqueueLeads({ ownerId, leadIds: [lead._id] });
+      // AE lead send window ke bahar aaye to opening message agli window par defer (drop nahi).
+      // IN lead: runAt undefined rehta hai, pehle jaisa turant. Verify with local counsel.
+      let runAt;
+      try {
+        const win = require("../compliance/sendWindow").checkSend({
+          lead,
+          org,
+        });
+        if (!win.allowed) runAt = win.nextAt;
+      } catch (e) {
+        logger.warn("[capture] send window check failed, sending as before", {
+          error: e.message,
+        });
+      }
+      await enqueueLeads({ ownerId, leadIds: [lead._id], runAt });
     } catch (err) {
       logger.warn("[capture] Could not queue opening WhatsApp", {
         error: err.message,

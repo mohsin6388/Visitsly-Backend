@@ -402,6 +402,7 @@ const platformUpdateSchema = z.object({
     // Billing country (sets the currency). Customers can't change it after
     // onboarding; only the platform admin can.
     country: countryCode.optional(),
+    callingApproval: z.boolean().optional(),
     featureOverrides: z
       .record(z.string().max(40), z.boolean().nullable())
       .nullable()

@@ -293,6 +293,9 @@ const updateOrg = asyncHandler(async (req, res) => {
     org.country = b.country;
     org.currency = require("../config/pricing").currencyForCountry(b.country);
   }
+  // UAE AI calling approval: sirf platform admin (is route par). Audit log me meta: b ke saath jata hai.
+  if (b.callingApproval !== undefined)
+    org.callingApproval = b.callingApproval === true;
   if (b.priceOverride !== undefined)
     org.priceOverride = b.priceOverride || null;
   if (b.notes !== undefined) org.notes = b.notes;

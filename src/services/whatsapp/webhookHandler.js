@@ -65,7 +65,10 @@ async function findLeadByPhone(digits) {
   const ownerId = tenantContext.ownerId();
   const scope = ownerId ? { ownerId } : {};
 
-  let lead = await Lead.findOne({ ...scope, phone: { $in: [digits, `+${digits}`] } });
+  let lead = await Lead.findOne({
+    ...scope,
+    phone: { $in: [digits, `+${digits}`] },
+  });
   if (lead) return lead;
 
   const last10 = digits.slice(-10);
@@ -187,7 +190,9 @@ async function createLeadForUnknownSender(phone, contactName) {
   // SaaS lead routing (round-robin) for buyers who message first.
   const routedOrg = tenantContext.getOrg();
   if (routedOrg) {
-    await require("../leads/routing").autoAssign(routedOrg, lead).catch(() => null);
+    await require("../leads/routing")
+      .autoAssign(routedOrg, lead)
+      .catch(() => null);
   }
 
   logger.info(
@@ -214,26 +219,49 @@ async function createLeadForUnknownSender(phone, contactName) {
  * and for the AI, and `media` keeps Meta's media id + file details.
  */
 function parseInbound(msg) {
-  const type = msg.type || 'unknown';
+  const type = msg.type || "unknown";
   switch (type) {
-    case 'text':
-      return { type: 'text', text: msg.text?.body?.trim() || '', media: null, aiText: msg.text?.body?.trim() || '' };
-    case 'button':
-      return { type: 'interactive', text: msg.button?.text?.trim() || '', media: null, aiText: msg.button?.text?.trim() || '', buttonId: msg.button?.payload || null };
-    case 'interactive': {
-      const t = msg.interactive?.button_reply?.title?.trim() || msg.interactive?.list_reply?.title?.trim() || '';
+    case "text":
+      return {
+        type: "text",
+        text: msg.text?.body?.trim() || "",
+        media: null,
+        aiText: msg.text?.body?.trim() || "",
+      };
+    case "button":
+      return {
+        type: "interactive",
+        text: msg.button?.text?.trim() || "",
+        media: null,
+        aiText: msg.button?.text?.trim() || "",
+        buttonId: msg.button?.payload || null,
+      };
+    case "interactive": {
+      const t =
+        msg.interactive?.button_reply?.title?.trim() ||
+        msg.interactive?.list_reply?.title?.trim() ||
+        "";
       // The button id ("visit_yes") is language-independent; the title is in the customer's language.
-      const buttonId = msg.interactive?.button_reply?.id || msg.interactive?.list_reply?.id || null;
-      return { type: 'interactive', text: t, media: null, aiText: t, buttonId };
+      const buttonId =
+        msg.interactive?.button_reply?.id ||
+        msg.interactive?.list_reply?.id ||
+        null;
+      return { type: "interactive", text: t, media: null, aiText: t, buttonId };
     }
-    case 'image':
-    case 'video':
-    case 'audio':
-    case 'document':
-    case 'sticker': {
+    case "image":
+    case "video":
+    case "audio":
+    case "document":
+    case "sticker": {
       const m = msg[type] || {};
-      const caption = m.caption?.trim() || '';
-      const label = { image: '[Photo]', video: '[Video]', audio: '[Voice note]', document: `[Document${m.filename ? `: ${m.filename}` : ''}]`, sticker: '[Sticker]' }[type];
+      const caption = m.caption?.trim() || "";
+      const label = {
+        image: "[Photo]",
+        video: "[Video]",
+        audio: "[Voice note]",
+        document: `[Document${m.filename ? `: ${m.filename}` : ""}]`,
+        sticker: "[Sticker]",
+      }[type];
       return {
         type,
         text: caption ? `${label} ${caption}` : label,
@@ -247,37 +275,62 @@ function parseInbound(msg) {
         // The AI only sees a description; it should acknowledge the file and,
         // for documents/photos, say the team will review it.
         aiText: caption
-          ? `(Customer ne ${type === 'image' ? 'ek photo' : type === 'document' ? 'ek document' : type === 'video' ? 'ek video' : 'ek file'} bheja, caption: "${caption}")`
-          : `(Customer ne ${type === 'image' ? 'ek photo' : type === 'document' ? `ek document${m.filename ? ` "${m.filename}"` : ''}` : type === 'video' ? 'ek video' : type === 'audio' ? 'ek voice note' : 'ek sticker'} bheja)`,
+          ? `(Customer ne ${type === "image" ? "ek photo" : type === "document" ? "ek document" : type === "video" ? "ek video" : "ek file"} bheja, caption: "${caption}")`
+          : `(Customer ne ${type === "image" ? "ek photo" : type === "document" ? `ek document${m.filename ? ` "${m.filename}"` : ""}` : type === "video" ? "ek video" : type === "audio" ? "ek voice note" : "ek sticker"} bheja)`,
       };
     }
-    case 'location': {
+    case "location": {
       const l = msg.location || {};
-      const where = [l.name, l.address].filter(Boolean).join(', ');
+      const where = [l.name, l.address].filter(Boolean).join(", ");
       return {
-        type: 'location',
+        type: "location",
         text: `[Location] ${where || `${l.latitude}, ${l.longitude}`}`,
-        media: { latitude: l.latitude ?? null, longitude: l.longitude ?? null, address: where || null },
+        media: {
+          latitude: l.latitude ?? null,
+          longitude: l.longitude ?? null,
+          address: where || null,
+        },
         aiText: `(The customer shared their location: ${where || `${l.latitude}, ${l.longitude}`})`,
       };
     }
-    case 'contacts': {
+    case "contacts": {
       const c = (msg.contacts || [])[0] || {};
-      const name = c.name?.formatted_name || 'Contact';
-      const phone = c.phones?.[0]?.phone || '';
-      return { type: 'contacts', text: `[Contact] ${name} ${phone}`.trim(), media: null, aiText: `(The customer shared a contact: ${name} ${phone})` };
+      const name = c.name?.formatted_name || "Contact";
+      const phone = c.phones?.[0]?.phone || "";
+      return {
+        type: "contacts",
+        text: `[Contact] ${name} ${phone}`.trim(),
+        media: null,
+        aiText: `(The customer shared a contact: ${name} ${phone})`,
+      };
     }
-    case 'reaction':
-      return { type: 'reaction', text: `[Reaction] ${msg.reaction?.emoji || ''}`.trim(), media: null, aiText: '', skipAi: true };
+    case "reaction":
+      return {
+        type: "reaction",
+        text: `[Reaction] ${msg.reaction?.emoji || ""}`.trim(),
+        media: null,
+        aiText: "",
+        skipAi: true,
+      };
     default:
-      return { type: 'unknown', text: `[${type} message]`, media: null, aiText: '', skipAi: true };
+      return {
+        type: "unknown",
+        text: `[${type} message]`,
+        media: null,
+        aiText: "",
+        skipAi: true,
+      };
   }
 }
 
 // Hard opt-out (Meta policy: must stop messaging) vs soft "not interested"
 // (we politely follow up again later — see followUpAutomation.js).
-const OPT_OUT_RE = /^\s*(stop|unsubscribe|block|band karo|band kro|message mat (karo|bhejo|kro)|mat bhejo|don'?t (message|msg|text)|remove me|do not (contact|message))\b/i;
-const DECLINE_RE = /\b(not interested|no interest|interest nahi|nahi chahiye|nhi chahiye|nahin chahiye|no thanks|no thank you|abhi nahi|abhi nhi|zarurat nahi|zaroorat nahi|need nahi|not now|not looking)\b/i;
+// Purane English/Hinglish words same hain. Naye Arabic/Urdu words (AE) add hue hain.
+// Arabic me \b kaam nahi karta, isliye (?![\u0600-\u06FF]) use hua hai. Verify with local counsel.
+const OPT_OUT_RE =
+  /^\s*(?:(stop|unsubscribe|block|band karo|band kro|message mat (karo|bhejo|kro)|mat bhejo|don'?t (message|msg|text)|remove me|do not (contact|message))\b|(?:توقف|[إا]يقاف|[إا]لغاء\s+الاشتراك|لا\s+(?:ترسل|تراسلني|تتصل)|بند\s+[کك]ر(?:و|[يی]ں|دو)|ان\s?سبسکرائب|ان\s?سبسكرايب|م[يی]سج\s+(?:مت|نہ)\s+بھ[يی]ج(?:و|[يی]ں))(?![\u0600-\u06FF]))/i;
+const DECLINE_RE =
+  /\b(not interested|no interest|interest nahi|nahi chahiye|nhi chahiye|nahin chahiye|no thanks|no thank you|abhi nahi|abhi nhi|zarurat nahi|zaroorat nahi|need nahi|not now|not looking)\b/i;
 
 /**
  * Handles one inbound message object from a Meta webhook delivery.
@@ -288,7 +341,7 @@ const DECLINE_RE = /\b(not interested|no interest|interest nahi|nahi chahiye|nhi
 async function handleInboundMessage(waMessage, contact) {
   const parsed = parseInbound(waMessage);
   let rawText = parsed.aiText;
-  let text = parsed.text || `[${waMessage.type || 'message'}]`;
+  let text = parsed.text || `[${waMessage.type || "message"}]`;
 
   const phone = normalizePhone(waMessage.from);
   if (!phone) {
@@ -320,7 +373,10 @@ async function handleInboundMessage(waMessage, contact) {
   // so manual replies and follow-ups go out from the same number.
   const viaNumber = tenantContext.numberOverride();
   if (viaNumber && conversation && conversation.phoneNumberId !== viaNumber) {
-    await Conversation.updateOne({ _id: conversation._id }, { $set: { phoneNumberId: viaNumber } });
+    await Conversation.updateOne(
+      { _id: conversation._id },
+      { $set: { phoneNumberId: viaNumber } },
+    );
     conversation.phoneNumberId = viaNumber;
   }
 
@@ -339,7 +395,10 @@ async function handleInboundMessage(waMessage, contact) {
   // (and the inbox shows it too). Falls back to the old label on failure.
   if (parsed.type === "audio" && parsed.media?.id) {
     const transcript = await require("../ai/voiceNote")
-      .transcribeVoiceNote({ mediaId: parsed.media.id, mimeType: parsed.media.mimeType })
+      .transcribeVoiceNote({
+        mediaId: parsed.media.id,
+        mimeType: parsed.media.mimeType,
+      })
       .catch(() => "");
     if (transcript) {
       text = `[Voice note] ${transcript}`;
@@ -377,25 +436,37 @@ async function handleInboundMessage(waMessage, contact) {
   // Old chat imported from the Business app: the customer wrote again, so wake it up.
   if (conversation.coexistenceImported) {
     conversation.coexistenceImported = false;
-    if (conversation.status === "paused" && !conversation.optedOut) conversation.status = "ai_active";
+    if (conversation.status === "paused" && !conversation.optedOut)
+      conversation.status = "ai_active";
   }
 
   // Opt-out / decline handling (see followUpAutomation.js for re-follow-ups).
-  const body = String(parsed.type === "text" || parsed.type === "interactive" ? parsed.text : "");
+  const body = String(
+    parsed.type === "text" || parsed.type === "interactive" ? parsed.text : "",
+  );
   if (body && OPT_OUT_RE.test(body)) {
     conversation.optedOut = true;
     conversation.optedOutAt = new Date();
     conversation.status = "paused";
-    await Lead.updateOne({ _id: lead._id }, { $set: { optedOut: true } }).catch(() => {});
+    await Lead.updateOne({ _id: lead._id }, { $set: { optedOut: true } }).catch(
+      () => {},
+    );
   } else if (body && DECLINE_RE.test(body)) {
     conversation.declinedAt = new Date();
     conversation.declineCount = (conversation.declineCount || 0) + 1;
-  } else if (conversation.optedOut && body && /^\s*(start|hi|hello|hey|namaste)\b/i.test(body)) {
+  } else if (
+    conversation.optedOut &&
+    body &&
+    /^\s*(start|hi|hello|hey|namaste)\b/i.test(body)
+  ) {
     // Customer came back on their own — they may be messaged again.
     conversation.optedOut = false;
     conversation.optedOutAt = null;
     if (conversation.status === "paused") conversation.status = "ai_active";
-    await Lead.updateOne({ _id: lead._id }, { $set: { optedOut: false } }).catch(() => {});
+    await Lead.updateOne(
+      { _id: lead._id },
+      { $set: { optedOut: false } },
+    ).catch(() => {});
   }
   await conversation.save();
 
@@ -404,7 +475,9 @@ async function handleInboundMessage(waMessage, contact) {
   // Copy photos / PDFs / videos to permanent storage in the background.
   if (savedMessage.media?.id) {
     const mediaService = require("./mediaService");
-    setImmediate(() => mediaService.persistInboundMedia(savedMessage._id).catch(() => {}));
+    setImmediate(() =>
+      mediaService.persistInboundMedia(savedMessage._id).catch(() => {}),
+    );
   }
 
   // Blue ticks + typing indicator (one call does both). Never blocks the AI.
@@ -420,12 +493,41 @@ async function handleInboundMessage(waMessage, contact) {
   if (conversation.optedOut) {
     try {
       // In the customer's saved language (E5).
-      const { t, languageFor } = require("../language");
-      const ack = t("optout.ack", languageFor(conversation, { region: String(lead.phone || "").replace(/\D/g, "").startsWith("971") ? "AE" : "IN" }));
-      const { messageId } = await require("./metaWhatsappClient").sendTextMessage({ phone: lead.phone, text: ack });
-      await require("./messageStore").recordOutboundMessage({ conversationId: conversation._id, leadId: lead._id, text: ack, sender: "ai", whatsappMessageId: messageId, ownerId: conversation.ownerId });
+      const { t, languageFor, detectLanguage } = require("../language");
+      // Conversation ki language abhi set nahi hai aur message Arabic/Urdu me hai to wahi language use hogi.
+      // Baaki sab case (India samet) me pehle jaisa hi chalega.
+      const seen = !conversation.language ? detectLanguage(body) : null;
+      const detectedAr =
+        seen && (seen.language === "Arabic" || seen.language === "Urdu")
+          ? seen.language
+          : null;
+      const ack = t(
+        "optout.ack",
+        languageFor(detectedAr ? { language: detectedAr } : conversation, {
+          region: String(lead.phone || "")
+            .replace(/\D/g, "")
+            .startsWith("971")
+            ? "AE"
+            : "IN",
+        }),
+      );
+      const { messageId } =
+        await require("./metaWhatsappClient").sendTextMessage({
+          phone: lead.phone,
+          text: ack,
+        });
+      await require("./messageStore").recordOutboundMessage({
+        conversationId: conversation._id,
+        leadId: lead._id,
+        text: ack,
+        sender: "ai",
+        whatsappMessageId: messageId,
+        ownerId: conversation.ownerId,
+      });
     } catch (err) {
-      logger.warn("[whatsapp] Opt-out acknowledgement failed", { error: err.message });
+      logger.warn("[whatsapp] Opt-out acknowledgement failed", {
+        error: err.message,
+      });
     }
     return;
   }
@@ -455,7 +557,9 @@ async function handleInboundMessage(waMessage, contact) {
     });
     if (handled) return;
   } catch (confirmErr) {
-    logger.warn("[visit-confirm] Reply check failed", { error: confirmErr.message });
+    logger.warn("[visit-confirm] Reply check failed", {
+      error: confirmErr.message,
+    });
   }
 
   // Hand off to the AI engine. Awaited so replies for a given lead stay in
@@ -465,7 +569,10 @@ async function handleInboundMessage(waMessage, contact) {
     await conversationEngine.handleInbound({
       conversation,
       lead,
-      message: { ...savedMessage.toObject(), text: rawText || savedMessage.text },
+      message: {
+        ...savedMessage.toObject(),
+        text: rawText || savedMessage.text,
+      },
     });
   } catch (aiErr) {
     logger.error(`[ai] Conversation engine failed for lead ${lead._id}`, {
@@ -489,26 +596,42 @@ async function handleWebhook(payload) {
     for (const entry of entries) {
       const changes = Array.isArray(entry.changes) ? entry.changes : [];
       for (const change of changes) {
-        const COEX_FIELDS = ["smb_message_echoes", "history", "smb_app_state_sync"];
+        const COEX_FIELDS = [
+          "smb_message_echoes",
+          "history",
+          "smb_app_state_sync",
+        ];
         if (change.field === "account_update") {
           await require("./coexistenceService")
             .handleAccountUpdate(entry.id, change.value || {})
-            .catch((err) => logger.error("[whatsapp] account_update failed", { error: err.message }));
+            .catch((err) =>
+              logger.error("[whatsapp] account_update failed", {
+                error: err.message,
+              }),
+            );
           continue;
         }
-        if (change.field !== "messages" && !COEX_FIELDS.includes(change.field)) continue; // ignore other webhook fields
+        if (change.field !== "messages" && !COEX_FIELDS.includes(change.field))
+          continue; // ignore other webhook fields
         const value = change.value || {};
 
         // SaaS: one Meta app webhook serves every company. Route each change
         // to the company that owns the receiving phone number.
         if (env.saas.enabled) {
           const phoneNumberId = value.metadata?.phone_number_id;
-          const org = await orgService.getSnapshotForPhoneNumberId(phoneNumberId);
+          const org =
+            await orgService.getSnapshotForPhoneNumberId(phoneNumberId);
           if (!org) {
-            logger.warn(`[whatsapp] Webhook for unknown phone_number_id=${phoneNumberId} — no company has this number, ignoring`);
+            logger.warn(
+              `[whatsapp] Webhook for unknown phone_number_id=${phoneNumberId} — no company has this number, ignoring`,
+            );
             continue;
           }
-          await tenantContext.run(org, () => tenantContext.runWithNumber(phoneNumberId, () => processChange(value, change.field)));
+          await tenantContext.run(org, () =>
+            tenantContext.runWithNumber(phoneNumberId, () =>
+              processChange(value, change.field),
+            ),
+          );
           continue;
         }
         await processChange(value, change.field);
@@ -532,14 +655,19 @@ const STATUS_RANK = { pending: 0, sent: 1, delivered: 2, read: 3 };
 async function applyDeliveryStatus(s, mappedStatus) {
   const firstError = Array.isArray(s.errors) ? s.errors[0] : null;
   const code = firstError?.code ? String(firstError.code) : null;
-  const text = firstError?.error_data?.details || firstError?.message || firstError?.title || null;
+  const text =
+    firstError?.error_data?.details ||
+    firstError?.message ||
+    firstError?.title ||
+    null;
 
   const msg = await Message.findOne({ whatsappMessageId: s.id });
   if (!msg) return;
 
   // Never downgrade (e.g. a late "sent" after "delivered"); "failed" always wins.
   const current = STATUS_RANK[msg.status] ?? 0;
-  if (mappedStatus !== "failed" && (STATUS_RANK[mappedStatus] ?? 0) < current) return;
+  if (mappedStatus !== "failed" && (STATUS_RANK[mappedStatus] ?? 0) < current)
+    return;
   if (msg.status === "failed" && mappedStatus !== "failed") return;
 
   await Message.updateOne(
@@ -548,7 +676,9 @@ async function applyDeliveryStatus(s, mappedStatus) {
   );
 
   const Organization = require("../../models/Organization");
-  const conversation = await Conversation.findById(msg.conversationId).select("ownerId").lean();
+  const conversation = await Conversation.findById(msg.conversationId)
+    .select("ownerId")
+    .lean();
   const ownerId = conversation?.ownerId || null;
 
   if (mappedStatus === "failed") {
@@ -566,7 +696,11 @@ async function applyDeliveryStatus(s, mappedStatus) {
           $set: {
             status: "failed",
             lockedAt: null,
-            lastError: `(#${code || "failed"}) ${text || "WhatsApp delivery failed"}`.slice(0, 500),
+            lastError:
+              `(#${code || "failed"}) ${text || "WhatsApp delivery failed"}`.slice(
+                0,
+                500,
+              ),
             lastErrorCode: code,
           },
         },
@@ -586,7 +720,9 @@ async function applyDeliveryStatus(s, mappedStatus) {
         });
         if (job.campaignId) {
           const { getCampaignStats } = require("../queue/outboundQueue");
-          const stats = await getCampaignStats(job.campaignId).catch(() => null);
+          const stats = await getCampaignStats(job.campaignId).catch(
+            () => null,
+          );
           if (stats) {
             emitToUser(job.ownerId, "outreach:progress", {
               campaignId: String(job.campaignId),
@@ -614,9 +750,17 @@ async function processChange(value, field = "messages") {
       {
         if (field !== "messages") {
           const coex = require("./coexistenceService");
-          const run = { smb_message_echoes: coex.handleEchoes, history: coex.handleHistory, smb_app_state_sync: coex.handleStateSync }[field];
+          const run = {
+            smb_message_echoes: coex.handleEchoes,
+            history: coex.handleHistory,
+            smb_app_state_sync: coex.handleStateSync,
+          }[field];
           if (run) {
-            await run(value).catch((err) => logger.error(`[whatsapp] ${field} handler failed`, { error: err.message }));
+            await run(value).catch((err) =>
+              logger.error(`[whatsapp] ${field} handler failed`, {
+                error: err.message,
+              }),
+            );
           }
           return;
         }

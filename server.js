@@ -30,14 +30,24 @@ const {
 
   require("./src/scripts/startupMigrations")
     .runStartupMigrations()
-    .catch((err) => logger.error("[server] startup migrations failed", { error: err.message }));
+    .catch((err) =>
+      logger.error("[server] startup migrations failed", {
+        error: err.message,
+      }),
+    );
 
   server.listen(env.port, async () => {
     logger.info(`[server] Listening on port ${env.port} (${env.nodeEnv})`);
 
     // Email domain authentication: light re-check of pending DNS every 30 min.
     if (require("./src/services/email/brevoSenders").configured()) {
-      setInterval(() => require("./src/services/email/emailSenderService").recheckPending().catch(() => {}), 30 * 60 * 1000).unref();
+      setInterval(
+        () =>
+          require("./src/services/email/emailSenderService")
+            .recheckPending()
+            .catch(() => {}),
+        30 * 60 * 1000,
+      ).unref();
     }
 
     startBulkWorker().catch((err) => {
@@ -118,8 +128,13 @@ const {
       // SaaS: one sweep per company workspace (its owner id), inside that
       // company's tenant context so its own WhatsApp number is used.
       const owners = env.saas.enabled
-        ? (await Organization.find({ status: { $in: ["trialing", "active", "past_due"] } }).select("ownerUserId").lean())
-            .map((o) => ({ _id: o.ownerUserId }))
+        ? (
+            await Organization.find({
+              status: { $in: ["trialing", "active", "past_due"] },
+            })
+              .select("ownerUserId")
+              .lean()
+          ).map((o) => ({ _id: o.ownerUserId }))
         : await User.find({
             role: { $in: ["broker", "admin"] },
             isActive: true,
@@ -128,7 +143,9 @@ const {
             .lean();
       for (const owner of owners) {
         orgService
-          .runForOwner(owner._id, () => conversationEngine.catchUpPendingConversations(owner._id))
+          .runForOwner(owner._id, () =>
+            conversationEngine.catchUpPendingConversations(owner._id),
+          )
           .catch((err) =>
             logger.error(
               `[server] Pending WhatsApp auto-start failed for owner ${owner._id}`,
@@ -149,6 +166,7 @@ const {
   require("./src/services/followups/followUpAutomation").startFollowUpScheduler();
   require("./src/services/voice/voiceService").startAutoCallScheduler();
   require("./src/services/budget/budgetService").startBudgetScheduler();
+  require("./src/services/compliance/dataProtection").startPurgeScheduler();
 
   // Graceful shutdown
   const shutdown = (signal) => {

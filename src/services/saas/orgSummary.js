@@ -63,6 +63,9 @@ async function orgSummary(org) {
     id: String(org._id),
     name: org.name,
     slug: org.slug,
+    // Legal links (env se). Khali ho to khali string.
+    privacyUrl: process.env.PRIVACY_URL || "",
+    termsUrl: process.env.TERMS_URL || "",
     city: org.city || "",
     businessType: org.businessType || "broker",
     gstin: org.gstin || "",

@@ -353,6 +353,7 @@ async function placeCall(
         }
       : callSettings,
     orgCountry: org.country,
+    callingApproval: org.callingApproval === true,
     checkHours: !["manual"].includes(trigger),
   });
   if (!allowed.ok) {

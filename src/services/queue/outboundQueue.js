@@ -142,7 +142,7 @@ async function getOutreachSummary(ownerId) {
  * Turant return karta hai. Jis lead ka WhatsApp job already
  * pending/processing/paused hai, use dobara nahi daalta.
  */
-async function enqueueLeads({ ownerId, leadIds, batchId }) {
+async function enqueueLeads({ ownerId, leadIds, batchId, runAt }) {
   if (!Array.isArray(leadIds) || !leadIds.length) {
     return { batchId: null, queued: 0, skipped: 0 };
   }
@@ -179,7 +179,7 @@ async function enqueueLeads({ ownerId, leadIds, batchId }) {
       seq: i,
       status: "pending",
       scheduledFor: now,
-      nextRunAt: now,
+      nextRunAt: runAt instanceof Date && runAt > now ? runAt : now,
     }));
 
   if (docs.length) {

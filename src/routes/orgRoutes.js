@@ -89,6 +89,10 @@ router.use(authenticate);
 const managers = roleGuard.org("owner");
 
 router.get("/", c.getOrg);
+// Data protection (owner only). Existing routes ko nahi chhua.
+const dp = require("../controllers/dataProtectionController");
+router.get("/data-export", managers, dp.exportData);
+router.post("/delete-request", managers, dp.deleteRequest);
 router.patch("/", managers, validate(v.updateOrgSchema), c.updateOrg);
 router.patch(
   "/onboarding",

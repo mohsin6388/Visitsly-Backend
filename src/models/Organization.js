@@ -268,6 +268,19 @@ const organizationSchema = new Schema(
       script: { type: String, default: "", maxlength: 4000 },
     },
 
+    // UAE AI calling approval. Sirf platform admin set karta hai (PATCH /orgs/:id, platform route).
+    // true na ho to AE numbers par AI call nahi hoti. Verify with local counsel.
+    callingApproval: { type: Boolean, default: false },
+
+    // Delete request (soft delete). purgeAt par personal data hat jata hai (dataProtection.js).
+    deletion: {
+      requestedAt: { type: Date, default: null },
+      requestedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+      purgeAt: { type: Date, default: null, index: true },
+      previousStatus: { type: String, default: null },
+      purgedAt: { type: Date, default: null },
+    },
+
     // ---- Extra WhatsApp numbers (Builder 2, Enterprise many) ----
     extraNumbers: [
       {

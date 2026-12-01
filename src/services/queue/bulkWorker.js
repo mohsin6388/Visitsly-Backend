@@ -159,7 +159,11 @@ function classifyEmailError(err) {
 
   if (code === "EMAIL_DAILY_LIMIT") return "daily"; // our own per-day cap reached
   if (
-    ["EMAIL_NOT_CONNECTED", "BREVO_NOT_CONFIGURED", "BREVO_AUTH_ERROR"].includes(code) ||
+    [
+      "EMAIL_NOT_CONNECTED",
+      "BREVO_NOT_CONFIGURED",
+      "BREVO_AUTH_ERROR",
+    ].includes(code) ||
     status === 401 ||
     status === 403
   ) {
@@ -423,7 +427,8 @@ async function notifyPause(job, err, channel, kind, pauseMs) {
 /** One notification per company per 10 min when sends fail for a fixable reason. */
 async function notifyFailFast(job, err) {
   const key = `failfast:${job.ownerId}`;
-  if (Date.now() - (lastPauseNotifyAt.get(key) || 0) < PAUSE_MS.fatal_pause) return;
+  if (Date.now() - (lastPauseNotifyAt.get(key) || 0) < PAUSE_MS.fatal_pause)
+    return;
   lastPauseNotifyAt.set(key, Date.now());
   const { explainSendError } = require("../../utils/metaErrors");
   const reason = explainSendError(shortError(err)).message;
@@ -478,7 +483,11 @@ async function processWhatsApp(job, lead) {
     : null;
 
   if (!lead || !conversation) {
-    await markFailed(job, null, "Contact or chat was deleted before this message was sent");
+    await markFailed(
+      job,
+      null,
+      "Contact or chat was deleted before this message was sent",
+    );
     return;
   }
 
@@ -551,16 +560,31 @@ const emailSafety = require("../email/emailSafety");
 const emailWallet = require("../email/emailWallet");
 const emailSenders = require("../email/emailSenderService");
 const EmailSender = require("../../models/EmailSender");
-const msUntilNextIstDay = () => emailSafety.istDayStart().getTime() + 24 * 60 * 60 * 1000 - Date.now() + 2 * 60 * 1000;
+const msUntilNextIstDay = () =>
+  emailSafety.istDayStart().getTime() +
+  24 * 60 * 60 * 1000 -
+  Date.now() +
+  2 * 60 * 1000;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Failures that are OUR / the provider's fault (not the recipient's): the wallet is refunded. */
 function isOurSideEmailFailure(err) {
   const code = String(err?.code || "");
   const status = Number(err?.status || err?.response?.status || 0);
-  if (["BREVO_AUTH_ERROR", "BREVO_NOT_CONFIGURED", "BREVO_RATE_LIMIT", "BREVO_INVALID_RESPONSE", "EMAIL_NOT_CONNECTED", "EMAIL_DAILY_LIMIT"].includes(code)) return true;
+  if (
+    [
+      "BREVO_AUTH_ERROR",
+      "BREVO_NOT_CONFIGURED",
+      "BREVO_RATE_LIMIT",
+      "BREVO_INVALID_RESPONSE",
+      "EMAIL_NOT_CONNECTED",
+      "EMAIL_DAILY_LIMIT",
+    ].includes(code)
+  )
+    return true;
   if (code === "BREVO_INVALID_RECIPIENT") return false;
-  if (status === 401 || status === 403 || status === 429 || status >= 500) return true;
+  if (status === 401 || status === 403 || status === 429 || status >= 500)
+    return true;
   if (!status) return true; // network / timeout: nothing reached the recipient
   return false;
 }
@@ -568,8 +592,17 @@ function isOurSideEmailFailure(err) {
 /** Wallet is empty: pause (do NOT fail) every pending e-mail job of the company and tell the Owner once. */
 async function pauseForEmptyWallet(job, orgId) {
   const reason = emailWallet.WALLET_PAUSE_REASON;
-  await OutboundJob.updateOne({ _id: job._id }, { $set: { status: "paused", lockedAt: null, lastError: reason }, $inc: { attempts: -1 } });
-  await OutboundJob.updateMany({ ownerId: job.ownerId, channel: "email", status: "pending" }, { $set: { status: "paused", lastError: reason } });
+  await OutboundJob.updateOne(
+    { _id: job._id },
+    {
+      $set: { status: "paused", lockedAt: null, lastError: reason },
+      $inc: { attempts: -1 },
+    },
+  );
+  await OutboundJob.updateMany(
+    { ownerId: job.ownerId, channel: "email", status: "pending" },
+    { $set: { status: "paused", lastError: reason } },
+  );
   const key = `emailwallet:${job.ownerId}`;
   if (Date.now() - (lastPauseNotifyAt.get(key) || 0) < 60 * 60 * 1000) return;
   lastPauseNotifyAt.set(key, Date.now());
@@ -583,7 +616,11 @@ async function pauseForEmptyWallet(job, orgId) {
 
 async function processEmail(job, lead) {
   if (!lead) {
-    await markFailed(job, null, "Contact was deleted before this email was sent");
+    await markFailed(
+      job,
+      null,
+      "Contact was deleted before this email was sent",
+    );
     return;
   }
   if (!lead.email) {
@@ -615,11 +652,17 @@ async function processEmail(job, lead) {
 
   // Address that already hard-bounced / complained for this company: don't hurt the reputation again.
   const badBefore = await EmailMessage.countDocuments({
-    ownerId: job.ownerId, direction: "outbound", to: String(lead.email).trim().toLowerCase(),
-    status: { $in: ["bounced", "complained", "suppressed"] }, outboundJobId: { $ne: job._id },
+    ownerId: job.ownerId,
+    direction: "outbound",
+    to: String(lead.email).trim().toLowerCase(),
+    status: { $in: ["bounced", "complained", "suppressed"] },
+    outboundJobId: { $ne: job._id },
   });
   if (badBefore > 0) {
-    await markCancelled(job, "Skipped: this address bounced or complained before");
+    await markCancelled(
+      job,
+      "Skipped: this address bounced or complained before",
+    );
     return;
   }
 
@@ -630,7 +673,9 @@ async function processEmail(job, lead) {
   const sender = await EmailSender.findOne({ ownerId: job.ownerId }).lean();
   const ready = emailSenders.readiness(sender);
   if (!ready.ready) {
-    const err = new Error(ready.reason || "Email sender is not ready. Open Email → Setup.");
+    const err = new Error(
+      ready.reason || "Email sender is not ready. Open Email → Setup.",
+    );
     err.code = "EMAIL_NOT_CONNECTED";
     throw err;
   }
@@ -707,12 +752,16 @@ async function processEmail(job, lead) {
 
     const mergeVars = {
       name: lead.name,
-      firstName: String(lead.name || "").trim().split(/\s+/)[0],
+      firstName: String(lead.name || "")
+        .trim()
+        .split(/\s+/)[0],
       phone: lead.phone || "",
       city: lead.city || "",
       company: settings.companyName || "",
     };
-    const unsubscribeUrl = require("../../utils/emailUnsub").unsubscribeUrl(lead._id);
+    const unsubscribeUrl = require("../../utils/emailUnsub").unsubscribeUrl(
+      lead._id,
+    );
     // From = verified sender (display name = company), Reply-To = the same address.
     const r = await mailer.sendCampaignEmail({
       to: lead.email,
@@ -721,7 +770,10 @@ async function processEmail(job, lead) {
       imageUrl: campaign.email.imageUrl || "",
       companyName: settings.companyName || "",
       vars: mergeVars,
-      sender: { email: sender.email, name: sender.displayName || settings.companyName || "" },
+      sender: {
+        email: sender.email,
+        name: sender.displayName || settings.companyName || "",
+      },
       unsubscribeUrl,
       idempotencyKey: `job-${job._id}`,
       tags: [`propai_message_id_${tracked._id}`, `propai_job_id_${job._id}`],
@@ -765,7 +817,11 @@ async function processEmail(job, lead) {
     );
     // Failure on our / the provider's side: give the money back (idempotent per job).
     if (orgId && isOurSideEmailFailure(err)) {
-      await emailWallet.refundJob(orgId, job._id).catch((e) => logger.error("[email] refund failed", { error: e.message }));
+      await emailWallet
+        .refundJob(orgId, job._id)
+        .catch((e) =>
+          logger.error("[email] refund failed", { error: e.message }),
+        );
     }
     throw err;
   }
@@ -817,8 +873,17 @@ async function processJobInTenant(job) {
   // Plan no longer includes this campaign channel (e.g. downgraded): keep the
   // job, don't send. Single-lead WhatsApp openers (lead capture, no campaign)
   // are part of the core AI agent and are never blocked here.
-  const featureKey = channel === "email" ? "emailCampaigns" : job.campaignId ? "bulkWhatsapp" : null;
-  if (org && featureKey && !require("../saas/subscription").hasFeature(org, featureKey)) {
+  const featureKey =
+    channel === "email"
+      ? "emailCampaigns"
+      : job.campaignId
+        ? "bulkWhatsapp"
+        : null;
+  if (
+    org &&
+    featureKey &&
+    !require("../saas/subscription").hasFeature(org, featureKey)
+  ) {
     await OutboundJob.updateOne(
       { _id: job._id },
       {
@@ -840,6 +905,34 @@ async function processJobInTenant(job) {
   }
 
   const lead = await Lead.findById(job.leadId);
+
+  // UAE (AE) leads: marketing/bulk sirf SEND_WINDOW_AE ke andar. Bahar ho to drop nahi, agli window par reschedule.
+  // India leads par koi asar nahi (checkSend IN par hamesha allowed). Verify with local counsel.
+  try {
+    const win =
+      lead && org
+        ? require("../compliance/sendWindow").checkSend({ lead, org })
+        : null;
+    if (win && !win.allowed) {
+      await OutboundJob.updateOne(
+        { _id: job._id },
+        {
+          $set: {
+            status: "pending",
+            lockedAt: null,
+            nextRunAt: win.nextAt,
+            lastError: win.reason,
+          },
+          $inc: { attempts: -1 },
+        },
+      );
+      return lead;
+    }
+  } catch (err) {
+    logger.warn("[queue] send window check failed, sending as before", {
+      error: err.message,
+    });
+  }
 
   // Frontend: "now sending this lead" (spinner)
   emitJob(job, lead);
@@ -876,7 +969,8 @@ async function handleError(job, err, channel) {
     );
     // delay 0: order bacha rehta hai; pausedUntil is channel ko rok ke rakhta hai
     await requeue(job, err, 0, { burnAttempt: false });
-    if (kind !== "rate_limit") await notifyPause(job, err, channel, kind, pauseMs);
+    if (kind !== "rate_limit")
+      await notifyPause(job, err, channel, kind, pauseMs);
     return;
   }
 
@@ -1013,4 +1107,8 @@ function stopBulkWorker() {
   running = false;
 }
 
-module.exports = { startBulkWorker, stopBulkWorker, _test: { classifyEmailError, processEmail, isOurSideEmailFailure } };
+module.exports = {
+  startBulkWorker,
+  stopBulkWorker,
+  _test: { classifyEmailError, processEmail, isOurSideEmailFailure },
+};

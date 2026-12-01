@@ -1,15 +1,25 @@
 const Lead = require("../../models/Lead");
 const Conversation = require("../../models/Conversation");
-const { normalizePhone, isValidEmail, extractEmail, phoneVariants } = require("../../utils/phone");
+const {
+  normalizePhone,
+  isValidEmail,
+  extractEmail,
+  phoneVariants,
+} = require("../../utils/phone");
 
 function fallbackName(row, phone) {
   const name = String(row.name || "").trim();
   if (name) return name;
-  if (row.email) return String(row.email).split("@")[0].replace(/[._+-]+/g, " ").trim() || "Email lead";
+  if (row.email)
+    return (
+      String(row.email)
+        .split("@")[0]
+        .replace(/[._+-]+/g, " ")
+        .trim() || "Email lead"
+    );
   if (phone) return `Lead ${String(phone).slice(-4)}`;
   return "New lead";
 }
-
 
 /**
  * Normalizes mixed-channel contact rows and checks duplicates in the database
@@ -25,7 +35,11 @@ async function importLeadRows(ownerId, rows, opts = {}) {
   for (const row of rows || []) {
     let phone = null;
     const rawPhone = String(row.phone || "").trim();
-    let email = extractEmail(row.email) || String(row.email || "").trim().toLowerCase();
+    let email =
+      extractEmail(row.email) ||
+      String(row.email || "")
+        .trim()
+        .toLowerCase();
 
     if (email && !isValidEmail(email)) email = "";
     if (rawPhone) {
@@ -40,19 +54,47 @@ async function importLeadRows(ownerId, rows, opts = {}) {
     normalized.push({ row, phone, email: email || null });
   }
 
-  if (!normalized.length) return { inserted: [], skipped, invalid, existingIds: [] };
+  if (!normalized.length)
+    return { inserted: [], skipped, invalid, existingIds: [] };
 
-  const phones = [...new Set(normalized.map((item) => item.phone).filter(Boolean))];
-  const emails = [...new Set(normalized.map((item) => item.email).filter(Boolean))];
+  const phones = [
+    ...new Set(normalized.map((item) => item.phone).filter(Boolean)),
+  ];
+  const emails = [
+    ...new Set(normalized.map((item) => item.email).filter(Boolean)),
+  ];
   const [existingPhoneRows, existingEmailRows] = await Promise.all([
-    phones.length ? Lead.find({ ownerId, phone: { $in: [...new Set(phones.flatMap(phoneVariants))] } }, { phone: 1 }).lean() : [],
-    emails.length ? Lead.find({ ownerId, email: { $in: emails } }, { email: 1 }).lean() : [],
+    phones.length
+      ? Lead.find(
+          {
+            ownerId,
+            phone: { $in: [...new Set(phones.flatMap(phoneVariants))] },
+          },
+          { phone: 1 },
+        ).lean()
+      : [],
+    emails.length
+      ? Lead.find({ ownerId, email: { $in: emails } }, { email: 1 }).lean()
+      : [],
   ]);
   // Contacts already in Upload Data: not re-inserted, but returned so a bulk
   // upload can still build an audience from the whole sheet.
-  const existingIds = [...new Set([...existingPhoneRows, ...existingEmailRows].map((lead) => String(lead._id)))];
-  const seenPhones = new Set(existingPhoneRows.map((lead) => { const n = normalizePhone(lead.phone, opts); return n.ok ? n.phone : lead.phone; }));
-  const seenEmails = new Set(existingEmailRows.map((lead) => String(lead.email || "").toLowerCase()));
+  const existingIds = [
+    ...new Set(
+      [...existingPhoneRows, ...existingEmailRows].map((lead) =>
+        String(lead._id),
+      ),
+    ),
+  ];
+  const seenPhones = new Set(
+    existingPhoneRows.map((lead) => {
+      const n = normalizePhone(lead.phone, opts);
+      return n.ok ? n.phone : lead.phone;
+    }),
+  );
+  const seenEmails = new Set(
+    existingEmailRows.map((lead) => String(lead.email || "").toLowerCase()),
+  );
   const docs = [];
 
   for (const item of normalized) {
@@ -74,7 +116,10 @@ async function importLeadRows(ownerId, rows, opts = {}) {
       location: row.location || undefined,
       address: row.address || undefined,
       jobTitle: row.jobTitle || undefined,
-      importFile: String(row.importFile || "").trim().slice(0, 200) || null,
+      importFile:
+        String(row.importFile || "")
+          .trim()
+          .slice(0, 200) || null,
       budgetMin: row.budgetMin ?? null,
       budgetMax: row.budgetMax ?? null,
       occupation: row.occupation || undefined,
@@ -82,6 +127,12 @@ async function importLeadRows(ownerId, rows, opts = {}) {
       source: row.source || "csv_import",
       notes: row.notes || undefined,
       requirements: row.requirements || undefined,
+      // Imports ka consent verify nahi hota. Verify with local counsel.
+      consent: {
+        status: "unverified",
+        source: row.source || "csv_import",
+        at: new Date(),
+      },
     });
   }
 
@@ -116,7 +167,10 @@ async function importLeadRows(ownerId, rows, opts = {}) {
   if (whatsappLeads.length) {
     try {
       await Conversation.insertMany(
-        whatsappLeads.map((lead) => ({ leadId: lead._id, ownerId: lead.ownerId })),
+        whatsappLeads.map((lead) => ({
+          leadId: lead._id,
+          ownerId: lead.ownerId,
+        })),
         { ordered: false },
       );
     } catch (err) {
@@ -124,7 +178,13 @@ async function importLeadRows(ownerId, rows, opts = {}) {
     }
   }
 
-  return { inserted, skipped: skipped + skippedByLimit, invalid, existingIds, skippedByLimit };
+  return {
+    inserted,
+    skipped: skipped + skippedByLimit,
+    invalid,
+    existingIds,
+    skippedByLimit,
+  };
 }
 
 module.exports = { importLeadRows };

@@ -9,7 +9,9 @@ const { emitToUser } = require("../sockets");
 function constantTimeMatch(expected, supplied) {
   const a = Buffer.from(String(expected || ""));
   const b = Buffer.from(String(supplied || ""));
-  return Boolean(a.length && a.length === b.length && crypto.timingSafeEqual(a, b));
+  return Boolean(
+    a.length && a.length === b.length && crypto.timingSafeEqual(a, b),
+  );
 }
 
 // Brevo webhooks can send a custom header. Configure X-PropAI-Webhook-Secret
@@ -17,48 +19,77 @@ function constantTimeMatch(expected, supplied) {
 function isAuthorized(req) {
   const expected = env.brevo?.webhookSecret;
   if (!expected) return false;
-  const supplied = req.get("x-propai-webhook-secret")
-    || req.get("x-brevo-webhook-secret")
-    || (String(req.get("authorization") || "").match(/^Bearer\s+(.+)$/i)?.[1]);
+  const supplied =
+    req.get("x-propai-webhook-secret") ||
+    req.get("x-brevo-webhook-secret") ||
+    String(req.get("authorization") || "").match(/^Bearer\s+(.+)$/i)?.[1];
   return constantTimeMatch(expected, supplied);
 }
 
 function emailAddress(value) {
   if (value && typeof value === "object") {
-    return String(value.Address || value.address || value.email || "").trim().toLowerCase();
+    return String(value.Address || value.address || value.email || "")
+      .trim()
+      .toLowerCase();
   }
   const raw = String(value || "").trim();
   const bracket = raw.match(/<\s*([^<>\s]+@[^<>\s]+)\s*>/);
-  const match = bracket?.[1] || raw.match(/[^\s<>;,]+@[^\s<>;,]+\.[^\s<>;,]+/)?.[0] || raw;
-  return String(match || "").replace(/[>,]+$/, "").trim().toLowerCase();
+  const match =
+    bracket?.[1] || raw.match(/[^\s<>;,]+@[^\s<>;,]+\.[^\s<>;,]+/)?.[0] || raw;
+  return String(match || "")
+    .replace(/[>,]+$/, "")
+    .trim()
+    .toLowerCase();
 }
 
 function getHeader(headers, wanted) {
   if (!headers) return "";
   if (Array.isArray(headers)) {
-    const hit = headers.find((value) => String(value?.name || value?.key || "").toLowerCase() === wanted.toLowerCase());
+    const hit = headers.find(
+      (value) =>
+        String(value?.name || value?.key || "").toLowerCase() ===
+        wanted.toLowerCase(),
+    );
     return String(hit?.value || "");
   }
-  const key = Object.keys(headers).find((name) => name.toLowerCase() === wanted.toLowerCase());
+  const key = Object.keys(headers).find(
+    (name) => name.toLowerCase() === wanted.toLowerCase(),
+  );
   const val = key ? headers[key] : "";
   return Array.isArray(val) ? val.join(" ") : String(val || "");
 }
 
 function collectRecipients(item) {
   const toValues = Array.isArray(item.To) ? item.To : item.To ? [item.To] : [];
-  const rcptValues = Array.isArray(item.Recipients) ? item.Recipients : item.Recipients ? [item.Recipients] : [];
-  return [...new Set([...toValues, ...rcptValues].map(emailAddress).filter(Boolean))];
+  const rcptValues = Array.isArray(item.Recipients)
+    ? item.Recipients
+    : item.Recipients
+      ? [item.Recipients]
+      : [];
+  return [
+    ...new Set([...toValues, ...rcptValues].map(emailAddress).filter(Boolean)),
+  ];
 }
 
 function pickTagStrings(data) {
   const source = data.tags ?? data.tag ?? data.Tags ?? [];
-  if (Array.isArray(source)) return source.map((value) => typeof value === "object" ? `${value.name || ""}_${value.value || ""}` : String(value));
-  return String(source || "").split(/[\s,;]+/).filter(Boolean);
+  if (Array.isArray(source))
+    return source.map((value) =>
+      typeof value === "object"
+        ? `${value.name || ""}_${value.value || ""}`
+        : String(value),
+    );
+  return String(source || "")
+    .split(/[\s,;]+/)
+    .filter(Boolean);
 }
 
 function taggedObjectId(tags, key) {
   const all = tags.join(" ");
-  const pattern = new RegExp(`(?:^|[^a-z0-9])${key}[_:-]([a-f0-9]{24})(?:$|[^a-z0-9])`, "i");
+  const pattern = new RegExp(
+    `(?:^|[^a-z0-9])${key}[_:-]([a-f0-9]{24})(?:$|[^a-z0-9])`,
+    "i",
+  );
   return all.match(pattern)?.[1] || null;
 }
 
@@ -77,13 +108,21 @@ async function findOutboundByProviderId(providerId) {
       { rfcMessageId: unbracketed },
       { rfcMessageId: bracketed },
     ],
-  }).select("_id").lean();
+  })
+    .select("_id")
+    .lean();
 }
 
 async function processInboundItem(item) {
-  const messageId = String(item.MessageId || item.messageId || item.message_id || "").trim();
+  const messageId = String(
+    item.MessageId || item.messageId || item.message_id || "",
+  ).trim();
   const inboundEventId = messageId ? `brevo-inbound:${messageId}` : null;
-  if (inboundEventId && await EmailMessage.exists({ providerEventId: inboundEventId })) return;
+  if (
+    inboundEventId &&
+    (await EmailMessage.exists({ providerEventId: inboundEventId }))
+  )
+    return;
 
   const recipients = collectRecipients(item);
 
@@ -92,17 +131,36 @@ async function processInboundItem(item) {
   for (const recipient of recipients) {
     const leadMatch = recipient.match(/leads-([a-f0-9]{24})@/i);
     if (!leadMatch) continue;
-    const { orgByCaptureKey, captureLead } = require("../services/leads/leadCapture");
+    const {
+      orgByCaptureKey,
+      captureLead,
+    } = require("../services/leads/leadCapture");
     const { parsePortalEmail } = require("../services/leads/portalParsers");
     const org = await orgByCaptureKey(leadMatch[1].toLowerCase());
     if (!org) return;
     const parsed = parsePortalEmail({
       from: emailAddress(item.From || item.from) || "",
       subject: item.Subject || item.subject || "",
-      text: item.RawTextBody || item.ExtractedMarkdownMessage || item.TextBody || "",
+      text:
+        item.RawTextBody ||
+        item.ExtractedMarkdownMessage ||
+        item.TextBody ||
+        "",
       html: item.RawHtmlBody || item.HtmlBody || "",
     });
-    await require("../context/tenantContext").run(org, () => captureLead({ ...parsed, externalId: messageId ? `email:${messageId}` : null }));
+    if (parsed.forwardingConfirmation) {
+      logger.info(
+        "[brevo-webhook] Gmail forwarding confirmation skipped (not a lead)",
+      );
+      return;
+    }
+
+    await require("../context/tenantContext").run(org, () =>
+      captureLead({
+        ...parsed,
+        externalId: messageId ? `email:${messageId}` : null,
+      }),
+    );
     return;
   }
 
@@ -110,12 +168,20 @@ async function processInboundItem(item) {
   for (const recipient of recipients) {
     const trackingMatch = recipient.match(/reply\+([a-f0-9]{32})@/i);
     if (trackingMatch) {
-      matched = await EmailMessage.findOne({ trackingId: trackingMatch[1].toLowerCase(), direction: "outbound" }).lean();
+      matched = await EmailMessage.findOne({
+        trackingId: trackingMatch[1].toLowerCase(),
+        direction: "outbound",
+      }).lean();
       if (matched) break;
     }
   }
 
-  const originalMessageId = String(item.InReplyTo || item.inReplyTo || getHeader(item.Headers || item.headers, "In-Reply-To") || "").trim();
+  const originalMessageId = String(
+    item.InReplyTo ||
+      item.inReplyTo ||
+      getHeader(item.Headers || item.headers, "In-Reply-To") ||
+      "",
+  ).trim();
   if (!matched && originalMessageId) {
     matched = await EmailMessage.findOne({
       direction: "outbound",
@@ -125,15 +191,20 @@ async function processInboundItem(item) {
         { rfcMessageId: originalMessageId.replace(/^<|>$/g, "") },
         { providerMessageId: originalMessageId.replace(/^<|>$/g, "") },
       ],
-    }).sort({ createdAt: -1 }).lean();
+    })
+      .sort({ createdAt: -1 })
+      .lean();
   }
 
   if (!matched) {
-    logger.warn("[brevo-webhook] Inbound email could not be correlated to a PropAI email", {
-      messageId,
-      recipients,
-      hasInReplyTo: Boolean(originalMessageId),
-    });
+    logger.warn(
+      "[brevo-webhook] Inbound email could not be correlated to a PropAI email",
+      {
+        messageId,
+        recipients,
+        hasInReplyTo: Boolean(originalMessageId),
+      },
+    );
     return;
   }
 
@@ -156,7 +227,13 @@ async function processInboundItem(item) {
     from,
     to: recipients.join(", "),
     subject: String(item.Subject || item.subject || ""),
-    text: String(item.ExtractedMarkdownMessage || item.RawTextBody || item.TextBody || item.text || ""),
+    text: String(
+      item.ExtractedMarkdownMessage ||
+        item.RawTextBody ||
+        item.TextBody ||
+        item.text ||
+        "",
+    ),
     html: String(item.RawHtmlBody || item.HtmlBody || item.html || ""),
     status: "received",
     receivedAt: item.SentAtDate ? new Date(item.SentAtDate) : new Date(),
@@ -171,7 +248,10 @@ async function processInboundItem(item) {
 
   await EmailMessage.updateOne(
     { _id: rootId },
-    { $set: { replyStatus: "replied", lastReplyAt: inbound.receivedAt }, $inc: { replyCount: 1 } },
+    {
+      $set: { replyStatus: "replied", lastReplyAt: inbound.receivedAt },
+      $inc: { replyCount: 1 },
+    },
   );
 
   try {
@@ -179,16 +259,27 @@ async function processInboundItem(item) {
       userId: root.ownerId,
       type: "email_reply_received",
       title: `Email reply from ${from || "a lead"}`,
-      body: String(inbound.subject || inbound.text || "New customer email reply").slice(0, 240),
+      body: String(
+        inbound.subject || inbound.text || "New customer email reply",
+      ).slice(0, 240),
       link: "/email/conversations",
     });
   } catch (err) {
-    logger.warn("[brevo-webhook] Could not create reply notification", { error: err.message });
+    logger.warn("[brevo-webhook] Could not create reply notification", {
+      error: err.message,
+    });
   }
   // Score the lead from the email reply too (lead rules: > 30 lead, > 60 hot).
   if (root.leadId) {
-    require("../services/saas/orgService").runForOwner(root.ownerId, () => analyzeLeadAsync({ leadId: root.leadId })).catch((err) =>
-      logger.warn("[brevo-webhook] Lead scoring after email reply failed", { error: err.message }));
+    require("../services/saas/orgService")
+      .runForOwner(root.ownerId, () =>
+        analyzeLeadAsync({ leadId: root.leadId }),
+      )
+      .catch((err) =>
+        logger.warn("[brevo-webhook] Lead scoring after email reply failed", {
+          error: err.message,
+        }),
+      );
   }
   emitToUser(root.ownerId, "email:reply", {
     threadId: String(rootId),
@@ -198,7 +289,9 @@ async function processInboundItem(item) {
 }
 
 function normalizeEventName(value) {
-  return String(value || "").toLowerCase().replace(/[\s_-]+/g, "");
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
 }
 
 function parseEventDate(value) {
@@ -226,7 +319,11 @@ const STATUS_MAP = {
 };
 
 async function processTransactionalEvent(event) {
-  const providerId = event["message-id"] || event.messageId || event.message_id || event.email_id;
+  const providerId =
+    event["message-id"] ||
+    event.messageId ||
+    event.message_id ||
+    event.email_id;
   const eventId = String(event.uuid || event.eventId || event.event_id || "");
   const eventName = normalizeEventName(event.event || event.type);
   const tags = pickTagStrings(event);
@@ -235,23 +332,63 @@ async function processTransactionalEvent(event) {
   if (!tracked) {
     const messageObjectId = taggedObjectId(tags, "propai_message_id");
     const jobObjectId = taggedObjectId(tags, "propai_job_id");
-    if (messageObjectId) tracked = await EmailMessage.findById(messageObjectId).select("_id").lean();
-    else if (jobObjectId) tracked = await EmailMessage.findOne({ outboundJobId: jobObjectId, direction: "outbound" }).select("_id").lean();
+    if (messageObjectId)
+      tracked = await EmailMessage.findById(messageObjectId)
+        .select("_id")
+        .lean();
+    else if (jobObjectId)
+      tracked = await EmailMessage.findOne({
+        outboundJobId: jobObjectId,
+        direction: "outbound",
+      })
+        .select("_id")
+        .lean();
   }
   if (!tracked) {
-    logger.info("[brevo-webhook] Event received before tracked message could be matched", { eventName, providerId });
+    logger.info(
+      "[brevo-webhook] Event received before tracked message could be matched",
+      { eventName, providerId },
+    );
     return;
   }
-  if (eventId && await EmailMessage.exists({ _id: tracked._id, eventIds: eventId })) return;
+  if (
+    eventId &&
+    (await EmailMessage.exists({ _id: tracked._id, eventIds: eventId }))
+  )
+    return;
 
   const update = {};
   const status = STATUS_MAP[eventName];
   if (status) update.status = status;
-  const eventTime = parseEventDate(event.ts_event || event.date || event.timestamp);
-  if (["opened", "firstopening", "uniqueopened", "proxyopen", "uniqueproxyopen"].includes(eventName)) update.openedAt = eventTime;
-  if (eventName === "click" || eventName === "clicked") update.clickedAt = eventTime;
-  if (["hardbounce", "softbounce", "invalid", "blocked", "spam", "error", "unsubscribed"].includes(eventName)) {
-    update.errorMessage = String(event.reason || event.reason_message || event.response || eventName).slice(0, 500);
+  const eventTime = parseEventDate(
+    event.ts_event || event.date || event.timestamp,
+  );
+  if (
+    [
+      "opened",
+      "firstopening",
+      "uniqueopened",
+      "proxyopen",
+      "uniqueproxyopen",
+    ].includes(eventName)
+  )
+    update.openedAt = eventTime;
+  if (eventName === "click" || eventName === "clicked")
+    update.clickedAt = eventTime;
+  if (
+    [
+      "hardbounce",
+      "softbounce",
+      "invalid",
+      "blocked",
+      "spam",
+      "error",
+      "unsubscribed",
+    ].includes(eventName)
+  ) {
+    update.errorMessage = String(
+      event.reason || event.reason_message || event.response || eventName,
+    ).slice(0, 500);
   }
   if (providerId) update.providerMessageId = String(providerId);
 
@@ -262,11 +399,25 @@ async function processTransactionalEvent(event) {
       delivery_delayed: ["queued", "sending", "sent", "delivery_delayed"],
       delivered: ["queued", "sending", "sent", "delivery_delayed", "delivered"],
       bounced: ["queued", "sending", "sent", "delivery_delayed", "bounced"],
-      complained: ["queued", "sending", "sent", "delivery_delayed", "delivered", "complained"],
+      complained: [
+        "queued",
+        "sending",
+        "sent",
+        "delivery_delayed",
+        "delivered",
+        "complained",
+      ],
       failed: ["queued", "sending", "sent", "delivery_delayed", "failed"],
-      suppressed: ["queued", "sending", "sent", "delivery_delayed", "suppressed"],
+      suppressed: [
+        "queued",
+        "sending",
+        "sent",
+        "delivery_delayed",
+        "suppressed",
+      ],
     };
-    if (allowedPrevious[status]) filter.status = { $in: allowedPrevious[status] };
+    if (allowedPrevious[status])
+      filter.status = { $in: allowedPrevious[status] };
   }
   if (!Object.keys(update).length && !eventId) return;
   await EmailMessage.updateOne(filter, {
@@ -278,25 +429,43 @@ async function processTransactionalEvent(event) {
 async function handler(req, res) {
   if (!env.brevo?.webhookSecret) {
     logger.error("[brevo-webhook] BREVO_WEBHOOK_SECRET is missing");
-    return res.status(503).json({ success: false, message: "Brevo webhook is not configured" });
+    return res
+      .status(503)
+      .json({ success: false, message: "Brevo webhook is not configured" });
   }
-  if (!isAuthorized(req)) return res.status(401).json({ success: false, message: "Invalid webhook authentication" });
+  if (!isAuthorized(req))
+    return res
+      .status(401)
+      .json({ success: false, message: "Invalid webhook authentication" });
 
   try {
     const payload = req.body || {};
     if (Array.isArray(payload.items)) {
       for (const item of payload.items) await processInboundItem(item);
-      return res.status(200).json({ success: true, received: true, processed: payload.items.length });
+      return res
+        .status(200)
+        .json({
+          success: true,
+          received: true,
+          processed: payload.items.length,
+        });
     }
     if (Array.isArray(payload)) {
       for (const event of payload) await processTransactionalEvent(event);
-      return res.status(200).json({ success: true, received: true, processed: payload.length });
+      return res
+        .status(200)
+        .json({ success: true, received: true, processed: payload.length });
     }
     await processTransactionalEvent(payload);
     return res.status(200).json({ success: true, received: true });
   } catch (err) {
-    logger.error("[brevo-webhook] Event processing failed", { event: req.body?.event, error: err.message });
-    return res.status(500).json({ success: false, message: "Webhook processing failed" });
+    logger.error("[brevo-webhook] Event processing failed", {
+      event: req.body?.event,
+      error: err.message,
+    });
+    return res
+      .status(500)
+      .json({ success: false, message: "Webhook processing failed" });
   }
 }
 

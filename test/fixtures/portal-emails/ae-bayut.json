@@ -1,0 +1,19 @@
+{
+  "input": {
+    "from": "leads@bayut.com",
+    "subject": "Bayut lead",
+    "html": "<table><tr><td>Name</td><td>Test Buyer</td></tr><tr><td>Mobile</td><td>055 123 4567</td></tr><tr><td>Email</td><td>buyer.bayut@example.com</td></tr><tr><td>Reference</td><td>BAY-TEST-2002</td></tr><tr><td>Listing Agent</td><td>Test Agent</td></tr><tr><td>Message</td><td>Can I visit this weekend?</td></tr></table>"
+  },
+  "expected": {
+    "source": "bayut",
+    "name": "Test Buyer",
+    "phone": "971551234567",
+    "email": "buyer.bayut@example.com",
+    "project": null,
+    "city": null,
+    "message": "Can I visit this weekend?",
+    "sourceDetail": "Bayut lead",
+    "listingRef": "BAY-TEST-2002",
+    "agent": "Test Agent"
+  }
+}

@@ -51,12 +51,57 @@ const MOBILE = /(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}/;
 // UAE mobile: +971 5X XXX XXXX, 00971…, 971…, or local 05X XXX XXXX (prefixes 50 52 54 55 56 58).
 const MOBILE_AE = /(?:(?:\+|00)?971[\s-]?0?|0)5[024568][\s-]?\d{3}[\s-]?\d{4}/;
 const AE_PORTALS = ["propertyfinder", "bayut", "dubizzle"];
+
+// UAE portals: listing reference + agent (India portals ko nahi chhua, unka output same rehta hai).
+function aeExtras(body) {
+  const refRaw = labelled(body, [
+    "Listing Reference",
+    "Listing Ref",
+    "Property Reference",
+    "Property Ref",
+    "Reference No\\.?",
+    "Reference Number",
+    "Reference",
+    "Ref No\\.?",
+    "Ref",
+  ]);
+  const m = refRaw && String(refRaw).match(/[A-Za-z0-9][A-Za-z0-9._\/-]{1,39}/);
+  const agent = labelled(body, [
+    "Listing Agent",
+    "Agent Name",
+    "Assigned Agent",
+    "Agent",
+    "Broker",
+  ]);
+  return {
+    listingRef: m ? m[0].replace(/[.\-\/]+$/, "") : null,
+    agent: agent
+      ? agent
+          .replace(/\s{2,}/g, " ")
+          .trim()
+          .slice(0, 100)
+      : null,
+  };
+}
 const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 const PORTAL_EMAIL =
   /@(99acres|magicbricks|housing|proptiger|nobroker|commonfloor|squareyards|naukri|infoedge|propertyfinder|bayut|dubizzle)\./i;
 
+// Gmail "forwarding confirmation" mail (forwarding set karte waqt Google bhejta hai) lead nahi hai.
+function isForwardingConfirmation({ from = "", subject = "", body = "" }) {
+  if (/forwarding-noreply@google\.com/i.test(from)) return true;
+  if (/gmail\s+forwarding\s+confirmation/i.test(subject)) return true;
+  return (
+    /@(?:[a-z0-9-]+\.)*google\.com/i.test(from) &&
+    /mail-settings\.google\.com\/mail\/vf-/i.test(body)
+  );
+}
+
 function parsePortalEmail({ from = "", subject = "", text = "", html = "" }) {
   const body = `${text || ""}\n${stripHtml(html)}`;
+  if (isForwardingConfirmation({ from, subject, body })) {
+    return { source: "gmail_forwarding", forwardingConfirmation: true };
+  }
   const all = `${from}\n${subject}\n${body}`;
   const portal = PORTALS.find((p) => p.test.test(all));
   const source = portal ? portal.source : "email_lead";
@@ -92,6 +137,13 @@ function parsePortalEmail({ from = "", subject = "", text = "", html = "" }) {
   };
   if (phone) phone = pickMobile(phone);
   if (!phone) phone = pickMobile(body);
+  // UAE portals: number ko utils/phone.js se WhatsApp format (971...) me badlo. Na bane to jaisa mila waisa.
+  if (phone && AE_PORTALS.includes(source)) {
+    const n = require("../../utils/phone").normalizePhone(phone, {
+      defaultCountry: "AE",
+    });
+    if (n.ok) phone = n.phone;
+  }
 
   let email = labelled(body, ["Email", "Email ID", "E-mail", "Email Address"]);
   if (email) email = (email.match(EMAIL) || [null])[0];
@@ -126,6 +178,7 @@ function parsePortalEmail({ from = "", subject = "", text = "", html = "" }) {
     city,
     message,
     sourceDetail: subject ? String(subject).slice(0, 150) : null,
+    ...(AE_PORTALS.includes(source) ? aeExtras(body) : {}),
   };
 }
 

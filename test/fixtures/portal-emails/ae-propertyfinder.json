@@ -1,0 +1,19 @@
+{
+  "input": {
+    "from": "noreply@propertyfinder.ae",
+    "subject": "New enquiry from Property Finder",
+    "text": "Name: Test Buyer\nPhone: +971 50 123 4567\nEmail: buyer.pf@example.com\nListing Reference: PF-TEST-1001\nAgent: Test Agent\nMessage: Is this unit still available?"
+  },
+  "expected": {
+    "source": "propertyfinder",
+    "name": "Test Buyer",
+    "phone": "971501234567",
+    "email": "buyer.pf@example.com",
+    "project": null,
+    "city": null,
+    "message": "Is this unit still available?",
+    "sourceDetail": "New enquiry from Property Finder",
+    "listingRef": "PF-TEST-1001",
+    "agent": "Test Agent"
+  }
+}

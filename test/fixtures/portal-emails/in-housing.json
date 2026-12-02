@@ -1,0 +1,17 @@
+{
+  "input": {
+    "from": "noreply@housing.com",
+    "subject": "Housing.com lead",
+    "text": "Customer Name: Test Buyer\nPhone: 9988776655\nEmail: buyer.three@example.com\nSociety: Sample Society\nQuery: Interested in 3 BHK"
+  },
+  "expected": {
+    "source": "housing",
+    "name": "Test Buyer",
+    "phone": "9988776655",
+    "email": "buyer.three@example.com",
+    "project": "Sample Society",
+    "city": null,
+    "message": "Interested in 3 BHK",
+    "sourceDetail": "Housing.com lead"
+  }
+}

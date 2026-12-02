@@ -29,6 +29,8 @@ const { enqueueLeads } = require("../queue/outboundQueue");
 const env = require("../../config/env");
 const tenantContext = require("../../context/tenantContext");
 const openingTemplateService = require("../whatsapp/openingTemplateService");
+const adGuard = require("../compliance/adGuard");
+const aePrompt = require("../compliance/aePrompt");
 const { emitToUser } = require("../../sockets");
 const logger = require("../../utils/logger");
 
@@ -455,6 +457,42 @@ function mediaSender(conversation, lead) {
       return result;
     },
   };
+}
+
+/**
+ * AE only (adGuard): property media (brochure / photos) tabhi jaaye jab permit ho aur expiry na guzri ho.
+ * IN ya ADGUARD_ENFORCE off => hamesha true. Permit rules: verify with local counsel.
+ */
+function adGuardAllows(property, org, where) {
+  const g = adGuard.checkProperty({ property, org });
+  if (g.wouldBlock) {
+    logger.info(
+      `[adguard] ${g.allowed ? "would block" : "blocked"} property media (${where})`,
+      { propertyId: property && property._id, reason: g.code },
+    );
+  }
+  return g.allowed;
+}
+
+/** Media rok di gayi => customer ko batao ki agent details share karega (permit ka zikr nahi). */
+async function sendAdGuardHandoff({ conversation, lead, language }) {
+  const text = adGuard.agentHandoffText(language);
+  try {
+    const result = await metaWhatsappClient.sendToLead({
+      phone: lead.phone,
+      text,
+    });
+    await recordOutboundMessage({
+      conversationId: conversation._id,
+      leadId: lead._id,
+      text,
+      sender: "ai",
+      whatsappMessageId: result?.messageId || null,
+      ownerId: conversation.ownerId,
+    });
+  } catch (err) {
+    logger.warn("[adguard] handoff message failed", { error: err.message });
+  }
 }
 
 function isBrochureRequest(text = "") {
@@ -937,7 +975,7 @@ async function handleInbound({ conversation, lead, message }) {
       currentMessage = [...unanswered, latestText].filter(Boolean).join("\n");
   }
 
-  const candidateProperties = await matchProperties({
+  const candidateRaw = await matchProperties({
     query: currentMessage,
 
     city: requirements.city || lead.city,
@@ -952,6 +990,22 @@ async function handleInbound({ conversation, lead, message }) {
     propertyType: requirements.propertyType,
     amenities: requirements.amenities || [],
   });
+
+  // AE only: permit missing/expired wali property AI ko mat do (adGuard).
+  // IN / ADGUARD_ENFORCE off: candidateProperties bilkul pehle jaisi rehti hai.
+  // Permit rules: verify with local counsel.
+  const guardOrg = tenantContext.getOrg();
+  const guarded = adGuard.filterProperties({
+    properties: candidateRaw,
+    org: guardOrg,
+  });
+  const candidateProperties = guarded.allowed;
+  if (guarded.flagged.length) {
+    logger.info(
+      `[adguard] ${adGuard.isEnforced() ? "blocked" : "would block"} ${guarded.flagged.length} propert${guarded.flagged.length === 1 ? "y" : "ies"} in AI reply for lead ${lead._id}`,
+      { reasons: guarded.flagged.map((f) => f.code) },
+    );
+  }
 
   // Language decided above (services/language): saved language + its source.
   const lockedLanguage =
@@ -989,6 +1043,21 @@ async function handleInbound({ conversation, lead, message }) {
         _id: conversation.currentPropertyId,
         isActive: { $ne: false },
       }).catch(() => null));
+    if (turnProperty) {
+      // AE only: chat jis property par chal rahi thi wo blocked ho to share mat karo.
+      const g = adGuard.checkProperty({
+        property: turnProperty,
+        org: guardOrg,
+      });
+      if (!g.allowed) {
+        guarded.blocked.push({
+          property: turnProperty,
+          code: g.code,
+          reason: g.reason,
+        });
+        turnProperty = null;
+      }
+    }
     if (turnProperty) await attachSiteBrochure(turnProperty).catch(() => {});
   }
   if (!turnProperty && candidateProperties.length === 1)
@@ -1046,13 +1115,15 @@ async function handleInbound({ conversation, lead, message }) {
     mediaLine,
     customInstructions: assistant.instructions || "",
     defaultLanguage: assistant.defaultLanguage || "",
-  })}`;
+  })}${aePrompt.aeInstruction({ org: guardOrg, properties: candidateProperties })}`;
 
   let result;
   try {
     result = await generateStructured({
       apiKey,
-      systemInstruction,
+      systemInstruction: guarded.blocked.length
+        ? `${systemInstruction}\n\n${adGuard.aiHandoffInstruction(guarded.blocked)}`
+        : systemInstruction,
       history: toGeminiHistory(recentMessages),
       responseSchema: REPLY_RESPONSE_SCHEMA,
     });
@@ -1343,6 +1414,10 @@ async function handleInbound({ conversation, lead, message }) {
       offerProperty = await Property.findById(offer.propertyId).catch(
         () => null,
       );
+
+      if (offerProperty && !adGuardAllows(offerProperty, guardOrg, "offer")) {
+        offerProperty = null;
+      }
       if (offerProperty) {
         wantsImages = offer.kind === "both" || offer.kind === "images";
         wantsBrochure = offer.kind === "both" || offer.kind === "brochure";
@@ -1424,6 +1499,23 @@ async function handleInbound({ conversation, lead, message }) {
 
     // Each site keeps its own brochure (Properties → Sites & brochures):
     // make sure we send this project's brochure, not a stale unit-row copy.
+    // AE only (adGuard): blocked property ki brochure/photos mat bhejo, agent handoff batao.
+    if (
+      requestedProperty &&
+      !adGuardAllows(requestedProperty, guardOrg, "requested")
+    ) {
+      requestedProperty = null;
+      if (
+        (wantsBrochure || wantsImages) &&
+        !(isPositiveConfirmation && requirements.__pendingBrochure?.propertyId)
+      ) {
+        await sendAdGuardHandoff({
+          conversation,
+          lead,
+          language: conversation.language || replyLanguage,
+        });
+      }
+    }
     if (requestedProperty) await attachSiteBrochure(requestedProperty);
 
     /*
@@ -1459,7 +1551,17 @@ async function handleInbound({ conversation, lead, message }) {
         );
         if (pendingProperty) await attachSiteBrochure(pendingProperty);
 
-        if (pendingProperty?.brochureUrl) {
+        if (
+          pendingProperty &&
+          !adGuardAllows(pendingProperty, guardOrg, "pending")
+        ) {
+          // AE only (adGuard): blocked property ki pending brochure nahi jaayegi.
+          await sendAdGuardHandoff({
+            conversation,
+            lead,
+            language: conversation.language || replyLanguage,
+          });
+        } else if (pendingProperty?.brochureUrl) {
           try {
             const brochureResult = await mediaSender(
               conversation,
@@ -1789,6 +1891,12 @@ async function handleInbound({ conversation, lead, message }) {
               }
             }
 
+            if (
+              alternateProperty &&
+              !adGuardAllows(alternateProperty, guardOrg, "alternate")
+            ) {
+              alternateProperty = null;
+            }
             if (alternateProperty) {
               const mergedRequirements = {
                 ...(conversation.collectedRequirements || requirements),

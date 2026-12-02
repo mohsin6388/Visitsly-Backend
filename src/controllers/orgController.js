@@ -20,6 +20,7 @@ const {
   permissionsFor,
 } = require("../services/saas/permissions");
 const logger = require("../utils/logger");
+const { isAeOrg } = require("../services/compliance/aeFields");
 
 function requireOrg(req) {
   if (!req.org) throw ApiError.badRequest("No company selected");
@@ -66,6 +67,13 @@ const updateOrg = asyncHandler(async (req, res) => {
   for (const key of allowed)
     if (req.body[key] !== undefined) $set[key] = req.body[key];
   if ($set.name) $set["onboarding.companyDone"] = true;
+
+  // AE only: broker ORN. IN org me ignore. Format/rules: verify with local counsel.
+  if (
+    req.body.brokerOrn !== undefined &&
+    (isAeOrg(org) || String(req.body.country || "").toUpperCase() === "AE")
+  )
+    $set.brokerOrn = req.body.brokerOrn;
   // Billing country decides the currency (what Razorpay charges). It is fixed
   // once onboarding is done; after that only a platform admin can change it.
   if (
@@ -627,6 +635,7 @@ function teamRow(u) {
     name: u.name,
     email: u.email,
     phone: u.phone || "",
+    ...(u.brnNumber ? { brnNumber: u.brnNumber } : {}), // sirf AE users me bhara hota hai
     orgRole: u.orgRole === "owner" ? "owner" : "agent",
     permissions: permissionsFor(u),
     isActive: u.isActive,
@@ -686,6 +695,7 @@ const inviteMember = asyncHandler(async (req, res) => {
     name: req.body.name,
     email,
     phone: req.body.phone || undefined,
+    brnNumber: (isAeOrg(org) && req.body.brnNumber) || undefined, // AE only
     role: "broker",
     orgId: org._id,
     orgRole,
@@ -832,11 +842,21 @@ async function findMember(req) {
   return member;
 }
 
+/** AE only: owner SIRF apna brnNumber update kar sakta hai (aur kuch nahi). */
+function isOwnerBrnSelfEdit(req, member) {
+  return (
+    isAeOrg(req.org) &&
+    String(member._id) === String(req.user.actorId) &&
+    req.body.brnNumber !== undefined &&
+    Object.keys(req.body).every((k) => k === "brnNumber")
+  );
+}
+
 const updateMember = asyncHandler(async (req, res) => {
   assertOwner(req);
   const member = await findMember(req);
   // The owner can't be deactivated, demoted or have permissions edited.
-  if (member.orgRole === "owner")
+  if (member.orgRole === "owner" && !isOwnerBrnSelfEdit(req, member))
     throw ApiError.badRequest(
       "The owner can’t be deactivated, changed or have permissions edited",
     );
@@ -864,6 +884,8 @@ const updateMember = asyncHandler(async (req, res) => {
     }
   }
   if (req.body.name) member.name = req.body.name;
+  if (req.body.brnNumber !== undefined && isAeOrg(req.org))
+    member.brnNumber = req.body.brnNumber; // AE only
   await member.save();
   await AuditLog.create({
     userId: req.user.actorId,

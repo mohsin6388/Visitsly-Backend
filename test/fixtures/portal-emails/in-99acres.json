@@ -1,0 +1,17 @@
+{
+  "input": {
+    "from": "alerts@99acres.com",
+    "subject": "New response on your property",
+    "text": "Name: Test Buyer\nMobile: 98765 43210\nEmail: test.buyer@example.com\nProject: Sample Heights\nMessage: Please share price details"
+  },
+  "expected": {
+    "source": "99acres",
+    "name": "Test Buyer",
+    "phone": "98765 43210",
+    "email": "test.buyer@example.com",
+    "project": "Sample Heights",
+    "city": null,
+    "message": "Please share price details",
+    "sourceDetail": "New response on your property"
+  }
+}

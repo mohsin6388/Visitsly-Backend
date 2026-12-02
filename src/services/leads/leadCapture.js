@@ -91,6 +91,20 @@ async function captureLead(input) {
   const org = tenantContext.getOrg();
   if (!org) throw new Error("captureLead needs a tenant context");
   const ownerId = org.ownerUserId;
+  // UAE portal lead: listing reference se Property mile to project + current property set. Na mile => purana behavior.
+  const listingProperty =
+    await require("./portalPropertyMatch").findByListingRef({
+      org,
+      source: input.source,
+      listingRef: input.listingRef,
+    });
+  if (listingProperty) {
+    input = {
+      ...input,
+      project: listingProperty.projectName || input.project,
+      propertyId: listingProperty._id,
+    };
+  }
   const phone = normalizePhone(input.phone, org);
   const email = clean(input.email, 200)?.toLowerCase();
   if (!phone && !email)
@@ -174,7 +188,13 @@ async function captureLead(input) {
   if (phone) {
     await Conversation.updateOne(
       { ownerId, leadId: lead._id },
-      { $setOnInsert: { ownerId, leadId: lead._id } },
+      {
+        $setOnInsert: {
+          ownerId,
+          leadId: lead._id,
+          ...(input.propertyId ? { currentPropertyId: input.propertyId } : {}),
+        },
+      },
       { upsert: true },
     ).catch(() => {});
   }

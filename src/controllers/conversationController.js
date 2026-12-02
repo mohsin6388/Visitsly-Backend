@@ -10,6 +10,7 @@ const LeadScore = require("../models/LeadScore");
 const FollowUp = require("../models/FollowUp");
 const Meeting = require("../models/Meeting");
 const Property = require("../models/Property");
+const adGuard = require("../services/compliance/adGuard");
 const metaWhatsappClient = require("../services/whatsapp/metaWhatsappClient");
 const mediaService = require("../services/whatsapp/mediaService");
 const { recordOutboundMessage } = require("../services/whatsapp/messageStore");
@@ -25,7 +26,11 @@ function scopeOwnerId(req) {
 }
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
-const escapeRe = (s) => String(s).trim().slice(0, 120).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const escapeRe = (s) =>
+  String(s)
+    .trim()
+    .slice(0, 120)
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * Inbox filters. Lead-temperature filters read the lead's CURRENT status, so a
@@ -76,9 +81,14 @@ const listConversations = asyncHandler(async (req, res) => {
   // Filter by WhatsApp number: "main" (also matches chats with no number saved) or one extra number's id.
   if (req.query.phoneNumberId) {
     const wanted = String(req.query.phoneNumberId);
-    const mainId = req.org?.whatsapp?.phoneNumberId ? String(req.org.whatsapp.phoneNumberId) : null;
+    const mainId = req.org?.whatsapp?.phoneNumberId
+      ? String(req.org.whatsapp.phoneNumberId)
+      : null;
     if (wanted === "main" || (mainId && wanted === mainId)) {
-      match.$or = [{ phoneNumberId: null }, ...(mainId ? [{ phoneNumberId: mainId }] : [])];
+      match.$or = [
+        { phoneNumberId: null },
+        ...(mainId ? [{ phoneNumberId: mainId }] : []),
+      ];
     } else if (/^\d+$/.test(wanted)) {
       match.phoneNumberId = wanted;
     }
@@ -86,7 +96,11 @@ const listConversations = asyncHandler(async (req, res) => {
   // Agents only see chats of leads assigned to them (always on).
   if (agentScope.isAgent(req)) {
     const ids = await agentScope.assignedLeadIds(req);
-    match.leadId = leadId ? (ids.some((i) => String(i) === String(leadId)) ? oid(leadId) : { $in: [] }) : { $in: ids };
+    match.leadId = leadId
+      ? ids.some((i) => String(i) === String(leadId))
+        ? oid(leadId)
+        : { $in: [] }
+      : { $in: ids };
   }
 
   const pipeline = [
@@ -98,7 +112,21 @@ const listConversations = asyncHandler(async (req, res) => {
         localField: "leadId",
         foreignField: "_id",
         as: "lead",
-        pipeline: [{ $project: { name: 1, phone: 1, city: 1, status: 1, leadScore: 1, source: 1, assignedTo: 1, email: 1, optedOut: 1 } }],
+        pipeline: [
+          {
+            $project: {
+              name: 1,
+              phone: 1,
+              city: 1,
+              status: 1,
+              leadScore: 1,
+              source: 1,
+              assignedTo: 1,
+              email: 1,
+              optedOut: 1,
+            },
+          },
+        ],
       },
     },
     { $unwind: "$lead" },
@@ -110,7 +138,10 @@ const listConversations = asyncHandler(async (req, res) => {
     const digits = String(search).replace(/\D/g, "");
     const or = [{ "lead.name": re }, { lastMessagePreview: re }];
     // Agents who can't see full numbers can't search by phone (it would reveal digits).
-    if (!agentScope.mustMask(req)) or.splice(1, 0, { "lead.phone": digits.length >= 4 ? new RegExp(digits) : re });
+    if (!agentScope.mustMask(req))
+      or.splice(1, 0, {
+        "lead.phone": digits.length >= 4 ? new RegExp(digits) : re,
+      });
     pipeline.push({ $match: { $or: or } });
   }
   pipeline.push(
@@ -153,24 +184,43 @@ const listConversations = asyncHandler(async (req, res) => {
 
   return new ApiResponse(200, {
     conversations,
-    nextCursor: hasMore ? conversations[conversations.length - 1]?.lastMessageAt : null,
+    nextCursor: hasMore
+      ? conversations[conversations.length - 1]?.lastMessageAt
+      : null,
     hasMore,
     counts: { unread: unreadTotal },
     // Kept for older clients.
-    pagination: { page: 1, limit, total: conversations.length, totalPages: hasMore ? 2 : 1 },
+    pagination: {
+      page: 1,
+      limit,
+      total: conversations.length,
+      totalPages: hasMore ? 2 : 1,
+    },
   }).send(res);
 });
 
 /** GET /api/conversations/counts — numbers for the filter menu. */
 const filterCounts = asyncHandler(async (req, res) => {
   const ownerId = oid(scopeOwnerId(req));
-  const base = { ownerId, lastMessageAt: { $ne: null }, ...(await agentScope.byLeadFilter(req)) };
+  const base = {
+    ownerId,
+    lastMessageAt: { $ne: null },
+    ...(await agentScope.byLeadFilter(req)),
+  };
   const [unread, manual, byLead] = await Promise.all([
     Conversation.countDocuments({ ...base, unreadCount: { $gt: 0 } }),
     Conversation.countDocuments({ ...base, status: "manual" }),
     Conversation.aggregate([
       { $match: base },
-      { $lookup: { from: "leads", localField: "leadId", foreignField: "_id", as: "lead", pipeline: [{ $project: { status: 1, source: 1 } }] } },
+      {
+        $lookup: {
+          from: "leads",
+          localField: "leadId",
+          foreignField: "_id",
+          as: "lead",
+          pipeline: [{ $project: { status: 1, source: 1 } }],
+        },
+      },
       { $unwind: "$lead" },
       {
         $group: {
@@ -178,10 +228,29 @@ const filterCounts = asyncHandler(async (req, res) => {
           all: { $sum: 1 },
           hot: { $sum: { $cond: [{ $eq: ["$lead.status", "hot"] }, 1, 0] } },
           warm: { $sum: { $cond: [{ $eq: ["$lead.status", "warm"] }, 1, 0] } },
-          site_visit: { $sum: { $cond: [{ $eq: ["$lead.status", "site_visit"] }, 1, 0] } },
-          closed: { $sum: { $cond: [{ $or: [{ $eq: ["$lead.status", "closed"] }, { $eq: ["$status", "closed"] }] }, 1, 0] } },
+          site_visit: {
+            $sum: { $cond: [{ $eq: ["$lead.status", "site_visit"] }, 1, 0] },
+          },
+          closed: {
+            $sum: {
+              $cond: [
+                {
+                  $or: [
+                    { $eq: ["$lead.status", "closed"] },
+                    { $eq: ["$status", "closed"] },
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
           lost: { $sum: { $cond: [{ $eq: ["$lead.status", "lost"] }, 1, 0] } },
-          direct: { $sum: { $cond: [{ $eq: ["$lead.source", "whatsapp_inbound"] }, 1, 0] } },
+          direct: {
+            $sum: {
+              $cond: [{ $eq: ["$lead.source", "whatsapp_inbound"] }, 1, 0],
+            },
+          },
         },
       },
     ]).allowDiskUse(true),
@@ -211,9 +280,16 @@ const getConversation = asyncHandler(async (req, res) => {
   const ownerId = scopeOwnerId(req);
   const limit = Math.min(Number(req.query.limit) || 40, 200);
 
-  const conversation = await Conversation.findOne({ _id: req.params.id, ownerId, ...(await agentScope.byLeadFilter(req)) })
+  const conversation = await Conversation.findOne({
+    _id: req.params.id,
+    ownerId,
+    ...(await agentScope.byLeadFilter(req)),
+  })
     .populate("leadId")
-    .populate("recommendedProperties", "projectName city location bhk budgetMin budgetMax images brochureUrl");
+    .populate(
+      "recommendedProperties",
+      "projectName city location bhk budgetMin budgetMax images brochureUrl",
+    );
   if (!conversation) throw ApiError.notFound("Conversation not found");
 
   const msgFilter = { conversationId: conversation._id };
@@ -221,7 +297,10 @@ const getConversation = asyncHandler(async (req, res) => {
     const d = new Date(req.query.before);
     if (!Number.isNaN(d.getTime())) msgFilter.timestamp = { $lt: d };
   }
-  const messages = await Message.find(msgFilter).sort({ timestamp: -1 }).limit(limit + 1).lean();
+  const messages = await Message.find(msgFilter)
+    .sort({ timestamp: -1 })
+    .limit(limit + 1)
+    .lean();
   const hasMoreMessages = messages.length > limit;
   const page = messages.slice(0, limit).reverse(); // oldest -> newest for the chat UI
 
@@ -233,7 +312,9 @@ const getConversation = asyncHandler(async (req, res) => {
   const leadObjectId = conversation.leadId?._id || conversation.leadId;
   const [latestScore, followUp, meetings] = await Promise.all([
     LeadScore.findOne({ leadId: leadObjectId }).sort({ createdAt: -1 }).lean(),
-    FollowUp.findOne({ leadId: leadObjectId, status: "pending" }).sort({ nextFollowUpDate: 1 }).lean(),
+    FollowUp.findOne({ leadId: leadObjectId, status: "pending" })
+      .sort({ nextFollowUpDate: 1 })
+      .lean(),
     Meeting.find({ leadId: leadObjectId, status: { $ne: "cancelled" } })
       .populate("propertyId", "projectName city")
       .sort({ preferredDate: -1, preferredTime: -1 })
@@ -255,15 +336,23 @@ const getConversation = asyncHandler(async (req, res) => {
 
 async function loadForSend(req) {
   const ownerId = scopeOwnerId(req);
-  const conversation = await Conversation.findOne({ _id: req.params.id, ownerId, ...(await agentScope.byLeadFilter(req)) }).populate("leadId");
+  const conversation = await Conversation.findOne({
+    _id: req.params.id,
+    ownerId,
+    ...(await agentScope.byLeadFilter(req)),
+  }).populate("leadId");
   if (!conversation) throw ApiError.notFound("Conversation not found");
-  if (!conversation.leadId) throw ApiError.badRequest("This chat’s lead was deleted");
-  if (!conversation.leadId.phone) throw ApiError.badRequest("This lead has no WhatsApp number");
+  if (!conversation.leadId)
+    throw ApiError.badRequest("This chat’s lead was deleted");
+  if (!conversation.leadId.phone)
+    throw ApiError.badRequest("This lead has no WhatsApp number");
 
   const settingsService = require("../services/settings/settingsService");
   const settings = await settingsService.getOrCreateSettings();
   if (settings.whatsappDisconnected) {
-    throw ApiError.badRequest("WhatsApp is off — turn it on in Settings", { code: "WHATSAPP_DISCONNECTED" });
+    throw ApiError.badRequest("WhatsApp is off — turn it on in Settings", {
+      code: "WHATSAPP_DISCONNECTED",
+    });
   }
   if (!withinWindow(conversation.lastInboundAt)) {
     throw ApiError.badRequest(
@@ -278,10 +367,19 @@ function sendError(err) {
   if (err instanceof ApiError) return err;
   const code = err.code || err.metaError?.code;
   if (code === "WHATSAPP_24H_WINDOW_CLOSED") {
-    return ApiError.badRequest("The 24-hour WhatsApp window is closed. Send a template.", { code });
+    return ApiError.badRequest(
+      "The 24-hour WhatsApp window is closed. Send a template.",
+      { code },
+    );
   }
-  const friendly = require("../services/saas/whatsappConnect").friendlyMetaMessage(err.metaError, err.message || "Message not sent");
-  return ApiError.badRequest(friendly, { code: code || "WHATSAPP_SEND_FAILED" });
+  const friendly =
+    require("../services/saas/whatsappConnect").friendlyMetaMessage(
+      err.metaError,
+      err.message || "Message not sent",
+    );
+  return ApiError.badRequest(friendly, {
+    code: code || "WHATSAPP_SEND_FAILED",
+  });
 }
 
 /**
@@ -293,8 +391,13 @@ const sendManualReply = asyncHandler(async (req, res) => {
   const text = String(req.body.text || "").trim();
   let messageId;
   try {
-    ({ messageId } = await tenantContext.runWithNumber(conversation.phoneNumberId, () =>
-      metaWhatsappClient.sendTextMessage({ phone: conversation.leadId.phone, text }),
+    ({ messageId } = await tenantContext.runWithNumber(
+      conversation.phoneNumberId,
+      () =>
+        metaWhatsappClient.sendTextMessage({
+          phone: conversation.leadId.phone,
+          text,
+        }),
     ));
   } catch (err) {
     throw sendError(err);
@@ -320,20 +423,39 @@ const sendMediaReply = asyncHandler(async (req, res) => {
   const { originalname, mimetype, size, buffer } = req.file;
   let kind;
   try {
-    kind = mediaService.validateUpload({ mimeType: mimetype, size, filename: originalname });
+    kind = mediaService.validateUpload({
+      mimeType: mimetype,
+      size,
+      filename: originalname,
+    });
   } catch (err) {
     throw ApiError.badRequest(err.message);
   }
-  const caption = String(req.body.caption || "").trim().slice(0, 1024);
+  const caption = String(req.body.caption || "")
+    .trim()
+    .slice(0, 1024);
 
   let mediaId;
   let messageId;
   try {
-    ({ mediaId, messageId } = await tenantContext.runWithNumber(conversation.phoneNumberId, async () => {
-      const id = await mediaService.uploadToMeta({ buffer, mimeType: mimetype, filename: originalname });
-      const sent = await mediaService.sendMedia({ phone: conversation.leadId.phone, kind, mediaId: id, caption, filename: originalname });
-      return { mediaId: id, messageId: sent.messageId };
-    }));
+    ({ mediaId, messageId } = await tenantContext.runWithNumber(
+      conversation.phoneNumberId,
+      async () => {
+        const id = await mediaService.uploadToMeta({
+          buffer,
+          mimeType: mimetype,
+          filename: originalname,
+        });
+        const sent = await mediaService.sendMedia({
+          phone: conversation.leadId.phone,
+          kind,
+          mediaId: id,
+          caption,
+          filename: originalname,
+        });
+        return { mediaId: id, messageId: sent.messageId };
+      },
+    ));
   } catch (err) {
     throw sendError(err);
   }
@@ -341,17 +463,27 @@ const sendMediaReply = asyncHandler(async (req, res) => {
   // Keep a permanent copy for the inbox when storage is configured.
   let url = null;
   try {
-    const { uploadBufferToCloudinary, isCloudinaryConfigured } = require("../services/cloudinaryUpload");
+    const {
+      uploadBufferToCloudinary,
+      isCloudinaryConfigured,
+    } = require("../services/cloudinaryUpload");
     if (isCloudinaryConfigured()) {
       const result = await uploadBufferToCloudinary(buffer, {
         folder: `whatsapp-media/${String(conversation._id)}`,
-        resourceType: kind === "image" ? "image" : kind === "video" || kind === "audio" ? "video" : "raw",
+        resourceType:
+          kind === "image"
+            ? "image"
+            : kind === "video" || kind === "audio"
+              ? "video"
+              : "raw",
         filename: originalname,
       });
       url = result.secure_url;
     }
   } catch (err) {
-    logger.warn("[media] outbound copy failed (message was still sent)", { error: err.message });
+    logger.warn("[media] outbound copy failed (message was still sent)", {
+      error: err.message,
+    });
   }
 
   const message = await recordOutboundMessage({
@@ -360,7 +492,14 @@ const sendMediaReply = asyncHandler(async (req, res) => {
     text: caption,
     sender: "broker",
     type: kind,
-    media: { id: mediaId, url, mimeType: mimetype, filename: originalname, caption: caption || null, size },
+    media: {
+      id: mediaId,
+      url,
+      mimeType: mimetype,
+      filename: originalname,
+      caption: caption || null,
+      size,
+    },
     whatsappMessageId: messageId || null,
     ownerId,
   });
@@ -373,34 +512,112 @@ const sendMediaReply = asyncHandler(async (req, res) => {
  */
 const sendPropertyMedia = asyncHandler(async (req, res) => {
   const { ownerId, conversation } = await loadForSend(req);
-  const property = await Property.findOne({ _id: req.body.propertyId, ownerId });
+  const property = await Property.findOne({
+    _id: req.body.propertyId,
+    ownerId,
+  });
   if (!property) throw ApiError.notFound("Property not found");
   const { attachSiteBrochure } = require("../services/sites/siteBrochure");
+  // AE only (adGuard): permit missing/expired => brochure/photos nahi jaayengi. IN par koi asar nahi.
+  // ADGUARD_ENFORCE off ho to sirf log. Permit rules: verify with local counsel.
+  {
+    const guard = adGuard.checkProperty({ property, org: req.org });
+    if (guard.wouldBlock) {
+      logger.info(
+        `[adguard] ${guard.allowed ? "would block" : "blocked"} manual property media`,
+        {
+          propertyId: String(property._id),
+          reason: guard.code,
+        },
+      );
+    }
+    if (!guard.allowed) {
+      throw new ApiError(
+        422,
+        guard.reason,
+        adGuard.blockedPayload(property, guard),
+      );
+    }
+  }
+
   await attachSiteBrochure(property).catch(() => null);
   const lead = conversation.leadId;
   const sent = [];
   try {
     await tenantContext.runWithNumber(conversation.phoneNumberId, async () => {
       if (req.body.kind === "brochure") {
-        if (!property.brochureUrl) throw ApiError.badRequest("No brochure for this property — add one on the Properties page.");
-        const filename = property.brochureName || `${property.projectName || "property"}-brochure.pdf`;
+        if (!property.brochureUrl)
+          throw ApiError.badRequest(
+            "No brochure for this property — add one on the Properties page.",
+          );
+        const filename =
+          property.brochureName ||
+          `${property.projectName || "property"}-brochure.pdf`;
         const caption = `${property.projectName || "Property"} ka brochure 📄`;
-        const { messageId } = await mediaService.sendMedia({ phone: lead.phone, kind: "document", link: property.brochureUrl, caption, filename });
-        sent.push(await recordOutboundMessage({ conversationId: conversation._id, leadId: lead._id, text: caption, sender: "broker", type: "document", media: { url: property.brochureUrl, filename, mimeType: "application/pdf", caption }, whatsappMessageId: messageId, ownerId }));
+        const { messageId } = await mediaService.sendMedia({
+          phone: lead.phone,
+          kind: "document",
+          link: property.brochureUrl,
+          caption,
+          filename,
+        });
+        sent.push(
+          await recordOutboundMessage({
+            conversationId: conversation._id,
+            leadId: lead._id,
+            text: caption,
+            sender: "broker",
+            type: "document",
+            media: {
+              url: property.brochureUrl,
+              filename,
+              mimeType: "application/pdf",
+              caption,
+            },
+            whatsappMessageId: messageId,
+            ownerId,
+          }),
+        );
       } else {
         const images = (property.images || []).slice(0, 6);
-        if (!images.length) throw ApiError.badRequest("No photos for this property — add them on the Properties page.");
+        if (!images.length)
+          throw ApiError.badRequest(
+            "No photos for this property — add them on the Properties page.",
+          );
         for (let i = 0; i < images.length; i += 1) {
-          const caption = i === 0 ? `${property.projectName || "Property"} ki photos 🏠` : "";
-          const { messageId } = await mediaService.sendMedia({ phone: lead.phone, kind: "image", link: images[i], caption });
-          sent.push(await recordOutboundMessage({ conversationId: conversation._id, leadId: lead._id, text: caption, sender: "broker", type: "image", media: { url: images[i], caption: caption || null }, whatsappMessageId: messageId, ownerId }));
+          const caption =
+            i === 0 ? `${property.projectName || "Property"} ki photos 🏠` : "";
+          const { messageId } = await mediaService.sendMedia({
+            phone: lead.phone,
+            kind: "image",
+            link: images[i],
+            caption,
+          });
+          sent.push(
+            await recordOutboundMessage({
+              conversationId: conversation._id,
+              leadId: lead._id,
+              text: caption,
+              sender: "broker",
+              type: "image",
+              media: { url: images[i], caption: caption || null },
+              whatsappMessageId: messageId,
+              ownerId,
+            }),
+          );
         }
       }
     });
   } catch (err) {
     throw sendError(err);
   }
-  return new ApiResponse(201, { messages: sent }, req.body.kind === "brochure" ? "Brochure sent" : `${sent.length} photo(s) sent`).send(res);
+  return new ApiResponse(
+    201,
+    { messages: sent },
+    req.body.kind === "brochure"
+      ? "Brochure sent"
+      : `${sent.length} photo(s) sent`,
+  ).send(res);
 });
 
 /**
@@ -410,32 +627,65 @@ const sendPropertyMedia = asyncHandler(async (req, res) => {
  */
 const getMedia = asyncHandler(async (req, res) => {
   const ownerId = scopeOwnerId(req);
-  const conversation = await Conversation.findOne({ _id: req.params.id, ownerId, ...(await agentScope.byLeadFilter(req)) }).select("_id phoneNumberId").lean();
+  const conversation = await Conversation.findOne({
+    _id: req.params.id,
+    ownerId,
+    ...(await agentScope.byLeadFilter(req)),
+  })
+    .select("_id phoneNumberId")
+    .lean();
   if (!conversation) throw ApiError.notFound("Conversation not found");
-  const message = await Message.findOne({ _id: req.params.messageId, conversationId: conversation._id }).select("media type").lean();
+  const message = await Message.findOne({
+    _id: req.params.messageId,
+    conversationId: conversation._id,
+  })
+    .select("media type")
+    .lean();
   if (!message?.media) throw ApiError.notFound("File not found");
 
-  const filename = (message.media.filename || `${message.type}-${String(message._id).slice(-6)}`).replace(/[^\w.\- ]+/g, "_");
+  const filename = (
+    message.media.filename || `${message.type}-${String(message._id).slice(-6)}`
+  ).replace(/[^\w.\- ]+/g, "_");
   const disposition = `${req.query.download ? "attachment" : "inline"}; filename="${filename}"`;
   res.setHeader("Cache-Control", "private, max-age=3600");
 
   try {
     if (message.media.url) {
-      const upstream = await axios.get(message.media.url, { responseType: "stream", timeout: 60000 });
-      res.setHeader("Content-Type", message.media.mimeType || upstream.headers["content-type"] || "application/octet-stream");
+      const upstream = await axios.get(message.media.url, {
+        responseType: "stream",
+        timeout: 60000,
+      });
+      res.setHeader(
+        "Content-Type",
+        message.media.mimeType ||
+          upstream.headers["content-type"] ||
+          "application/octet-stream",
+      );
       res.setHeader("Content-Disposition", disposition);
       return upstream.data.pipe(res);
     }
     if (message.media.id) {
-      const file = await tenantContext.runWithNumber(conversation.phoneNumberId, () => mediaService.streamFromMeta(message.media.id));
-      res.setHeader("Content-Type", file.mimeType || message.media.mimeType || "application/octet-stream");
+      const file = await tenantContext.runWithNumber(
+        conversation.phoneNumberId,
+        () => mediaService.streamFromMeta(message.media.id),
+      );
+      res.setHeader(
+        "Content-Type",
+        file.mimeType || message.media.mimeType || "application/octet-stream",
+      );
       if (file.size) res.setHeader("Content-Length", String(file.size));
       res.setHeader("Content-Disposition", disposition);
       return file.stream.pipe(res);
     }
   } catch (err) {
-    logger.warn("[media] could not stream file", { messageId: String(message._id), error: err.message });
-    throw new ApiError(410, "This file is no longer available on WhatsApp (files are kept ~30 days).");
+    logger.warn("[media] could not stream file", {
+      messageId: String(message._id),
+      error: err.message,
+    });
+    throw new ApiError(
+      410,
+      "This file is no longer available on WhatsApp (files are kept ~30 days).",
+    );
   }
   throw ApiError.notFound("File not found");
 });
@@ -448,19 +698,35 @@ const getMedia = asyncHandler(async (req, res) => {
  */
 const setConversationLanguage = asyncHandler(async (req, res) => {
   const ownerId = scopeOwnerId(req);
-  const conversation = await Conversation.findOne({ _id: req.params.id, ownerId, ...(await agentScope.byLeadFilter(req)) });
+  const conversation = await Conversation.findOne({
+    _id: req.params.id,
+    ownerId,
+    ...(await agentScope.byLeadFilter(req)),
+  });
   if (!conversation) throw ApiError.notFound("Conversation not found");
   const { setByAgent } = require("../services/language");
   const language = await setByAgent(conversation, req.body.language);
-  require("../sockets").emitToUser(conversation.ownerId, "conversation:updated", {
-    conversationId: conversation._id,
-    language: conversation.language,
-    languageSource: conversation.languageSource,
-  });
+  require("../sockets").emitToUser(
+    conversation.ownerId,
+    "conversation:updated",
+    {
+      conversationId: conversation._id,
+      language: conversation.language,
+      languageSource: conversation.languageSource,
+    },
+  );
   return new ApiResponse(
     200,
-    { conversation: { _id: conversation._id, language: conversation.language, languageSource: conversation.languageSource } },
-    language ? `Chat language set to ${language}` : "Chat language set to automatic",
+    {
+      conversation: {
+        _id: conversation._id,
+        language: conversation.language,
+        languageSource: conversation.languageSource,
+      },
+    },
+    language
+      ? `Chat language set to ${language}`
+      : "Chat language set to automatic",
   ).send(res);
 });
 
@@ -473,7 +739,11 @@ const takeOverChat = asyncHandler(async (req, res) => {
     { new: true },
   );
   if (!conversation) throw ApiError.notFound("Conversation not found");
-  return new ApiResponse(200, { conversation }, "AI paused for this chat — you are replying now").send(res);
+  return new ApiResponse(
+    200,
+    { conversation },
+    "AI paused for this chat — you are replying now",
+  ).send(res);
 });
 
 /** POST /api/conversations/:id/resume-ai — hand the chat back to the AI. */

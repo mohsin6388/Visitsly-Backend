@@ -17,6 +17,7 @@ const { usageFor } = require("./orgService");
 const { publicView } = require("./whatsappConnect");
 const billing = require("./billingService");
 const { getMarket } = require("../../config/markets");
+const { isAeOrg } = require("../compliance/aeFields");
 
 function marketView(org) {
   const m = getMarket(org.country);
@@ -70,6 +71,7 @@ async function orgSummary(org) {
     businessType: org.businessType || "broker",
     gstin: org.gstin || "",
     taxId: org.taxId || "",
+    ...(isAeOrg(org) ? { brokerOrn: org.brokerOrn || "" } : {}), // sirf AE
     billingEmail: org.billingEmail || "",
     phone: org.phone || "",
     plan: plan.code,

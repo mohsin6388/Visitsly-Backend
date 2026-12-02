@@ -230,7 +230,19 @@ router.post(
   validate(s.metaConnect),
   g.metaConnect,
 );
+
 router.post("/lead-sources/meta/disconnect", managers, g.metaDisconnect);
+// Dubai portal webhook (owner only, AE orgs). Secret sirf rotate response me ek baar.
+router.get(
+  "/lead-sources/portal-webhook",
+  managers,
+  require("../controllers/portalWebhookController").ownerStatus,
+);
+router.post(
+  "/lead-sources/portal-webhook/rotate",
+  managers,
+  require("../controllers/portalWebhookController").ownerRotate,
+);
 
 // Lead routing (Growth+: Team Lead Assignment)
 const routingFeature = requireFeature("teamRouting");

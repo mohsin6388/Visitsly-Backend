@@ -1,0 +1,17 @@
+{
+  "input": {
+    "from": "leads@magicbricks.com",
+    "subject": "MagicBricks lead",
+    "html": "<table><tr><td>Buyer Name</td><td>Test Buyer</td></tr><tr><td>Contact No.</td><td>+91 91234-56789</td></tr><tr><td>Email ID</td><td>buyer.two@example.com</td></tr><tr><td>Property</td><td>Sample Residency</td></tr></table>"
+  },
+  "expected": {
+    "source": "magicbricks",
+    "name": "Test Buyer",
+    "phone": "+91 91234-56789",
+    "email": "buyer.two@example.com",
+    "project": "Sample Residency",
+    "city": null,
+    "message": null,
+    "sourceDetail": "MagicBricks lead"
+  }
+}

@@ -30,6 +30,7 @@ const updateOrgSchema = z.object({
     businessType: z.enum(["broker", "agency", "builder", "other"]).optional(),
     gstin: z.string().trim().max(20).optional(),
     taxId: z.string().trim().max(30).optional(),
+    brokerOrn: z.string().trim().max(30).optional(), // AE only; format check nahi (verify with local counsel)
     billingEmail: z.string().email().optional().or(z.literal("")),
     phone: z.string().trim().max(20).optional(),
     country: z.string().trim().toUpperCase().max(8).optional(),
@@ -184,6 +185,7 @@ const inviteSchema = z.object({
     email: z.string().email(),
     phone: z.string().trim().max(20).optional(),
     orgRole: orgRoles.default("agent"),
+    brnNumber: z.string().trim().max(30).optional(), // AE only
     permissions: permissionsSchema.optional(),
     password: z
       .string()
@@ -231,6 +233,7 @@ const updateMemberSchema = z.object({
   body: z.object({
     name: z.string().trim().min(2).max(100).optional(),
     orgRole: orgRoles.optional(),
+    brnNumber: z.string().trim().max(30).optional(), // AE only
     permissions: permissionsSchema.optional(),
     isActive: z.boolean().optional(),
   }),

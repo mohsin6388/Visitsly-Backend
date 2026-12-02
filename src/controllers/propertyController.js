@@ -15,6 +15,11 @@ const {
 const { upsertSite } = require("../services/sites/siteBrochure");
 const cloudinary = require("../config/cloudinary");
 const { normaliseExtracted } = require("../services/brochureValidation");
+const {
+  isAeOrg,
+  stripAeFields,
+  pickAeFields,
+} = require("../services/compliance/aeFields");
 
 /**
  * Scoping: builders only see/manage their own inventory. Admins can pass
@@ -38,7 +43,7 @@ const previewImport = asyncHandler(async (req, res) => {
 
   let rows;
   try {
-    rows = parseCsvBuffer(req.file.buffer);
+    rows = parseCsvBuffer(req.file.buffer, { isAe: isAeOrg(req.org) });
   } catch (err) {
     throw ApiError.badRequest(err.message);
   }
@@ -79,6 +84,7 @@ const confirmImport = asyncHandler(async (req, res) => {
     availability: r.availability || "available",
     floor: r.floor || "",
     possession: r.possession || "",
+    ...pickAeFields(r, req.org), // sirf AE org
   }));
 
   const inserted = await Property.insertMany(docs, { ordered: false });
@@ -122,11 +128,18 @@ async function createBrochureProperty(ownerId, fields, brochure, images) {
       name: property.projectName,
       city: property.city || "",
       location: property.location || "",
-      brochure: { url: brochure.url, name: brochure.originalName, publicId: brochure.publicId },
+      brochure: {
+        url: brochure.url,
+        name: brochure.originalName,
+        publicId: brochure.publicId,
+      },
       images,
     });
   } catch (err) {
-    console.error("[brochure-ai] Could not save brochure on site:", err.message);
+    console.error(
+      "[brochure-ai] Could not save brochure on site:",
+      err.message,
+    );
   }
   return property;
 }
@@ -134,11 +147,15 @@ async function createBrochureProperty(ownerId, fields, brochure, images) {
 /** Best-effort removal of Cloudinary files (never throws). */
 async function cleanupCloudinary({ brochurePublicId, imageUrls = [] }) {
   try {
-    if (brochurePublicId) await cloudinary.uploader.destroy(brochurePublicId, { resource_type: "raw" });
+    if (brochurePublicId)
+      await cloudinary.uploader.destroy(brochurePublicId, {
+        resource_type: "raw",
+      });
     for (const url of imageUrls) {
       // https://res.cloudinary.com/<cloud>/image/upload/v123/properties/images/abc.jpg → properties/images/abc
       const m = String(url).match(/\/upload\/(?:v\d+\/)?(.+?)\.[a-z0-9]+$/i);
-      if (m) await cloudinary.uploader.destroy(m[1], { resource_type: "image" });
+      if (m)
+        await cloudinary.uploader.destroy(m[1], { resource_type: "image" });
     }
   } catch (err) {
     console.error("[brochure-ai] Cloudinary cleanup failed:", err.message);
@@ -166,7 +183,10 @@ async function uploadBrochureFiles(brochureFile, imageFiles) {
       images.push(result.secure_url);
     }
   } catch (err) {
-    await cleanupCloudinary({ brochurePublicId: brochure.publicId, imageUrls: images });
+    await cleanupCloudinary({
+      brochurePublicId: brochure.publicId,
+      imageUrls: images,
+    });
     throw err;
   }
   return { brochure, images };
@@ -182,19 +202,32 @@ const extractBrochureForReview = asyncHandler(async (req, res) => {
   const brochureFile = req.files?.brochure?.[0];
   const imageFiles = req.files?.images || [];
   if (!brochureFile) {
-    throw ApiError.badRequest("Please upload a brochure PDF. Property details will be extracted from the brochure.");
+    throw ApiError.badRequest(
+      "Please upload a brochure PDF. Property details will be extracted from the brochure.",
+    );
   }
 
-  const { brochure, images } = await uploadBrochureFiles(brochureFile, imageFiles);
+  const { brochure, images } = await uploadBrochureFiles(
+    brochureFile,
+    imageFiles,
+  );
 
   let normalised;
   try {
-    const extractedData = await extractPropertyDataWithAI(brochure.url);
-    normalised = normaliseExtracted(extractedData, { currency: "INR" });
+    const extractedData = await extractPropertyDataWithAI(brochure.url, {
+      isAe: isAeOrg(req.org),
+    });
+    normalised = normaliseExtracted(extractedData, {
+      currency: isAeOrg(req.org) ? "AED" : "INR",
+      isAe: isAeOrg(req.org),
+    });
   } catch (error) {
     console.error("[brochure-ai] Extraction failed:", error.message);
     // Nothing is saved, so don't leave orphaned files behind.
-    await cleanupCloudinary({ brochurePublicId: brochure.publicId, imageUrls: images });
+    await cleanupCloudinary({
+      brochurePublicId: brochure.publicId,
+      imageUrls: images,
+    });
     if (error.code === "PROJECT_NAME_REQUIRED") {
       throw ApiError.badRequest(
         "Could not detect the project name from the brochure. Please upload a brochure containing clear project details.",
@@ -207,7 +240,12 @@ const extractBrochureForReview = asyncHandler(async (req, res) => {
 
   return new ApiResponse(
     200,
-    { extracted: normalised.data, brochure, images, warnings: normalised.warnings },
+    {
+      extracted: normalised.data,
+      brochure,
+      images,
+      warnings: normalised.warnings,
+    },
     "Brochure processed. Please review the details before saving.",
   ).send(res);
 });
@@ -223,12 +261,24 @@ const confirmBrochureProperty = asyncHandler(async (req, res) => {
   const { brochure: b, images = [], ...fields } = req.body;
   let normalised;
   try {
-    normalised = normaliseExtracted(fields, { currency: "INR" });
+    normalised = normaliseExtracted(fields, {
+      currency: isAeOrg(req.org) ? "AED" : "INR",
+      isAe: isAeOrg(req.org),
+    });
   } catch (err) {
     throw ApiError.badRequest(err.message);
   }
-  const brochure = { url: b.url, publicId: b.publicId || null, originalName: b.originalName || "brochure.pdf" };
-  const property = await createBrochureProperty(req.user.id, normalised.data, brochure, images);
+  const brochure = {
+    url: b.url,
+    publicId: b.publicId || null,
+    originalName: b.originalName || "brochure.pdf",
+  };
+  const property = await createBrochureProperty(
+    req.user.id,
+    normalised.data,
+    brochure,
+    images,
+  );
   return new ApiResponse(
     201,
     { property, brochure, images, warnings: normalised.warnings },
@@ -332,7 +382,9 @@ const uploadBrochureAndImages = asyncHandler(async (req, res) => {
       budgetMin: extractedData.budgetMin,
       budgetMax: extractedData.budgetMax,
       sizeSqft: extractedData.sizeSqft,
-      amenities: Array.isArray(extractedData.amenities) ? extractedData.amenities : [],
+      amenities: Array.isArray(extractedData.amenities)
+        ? extractedData.amenities
+        : [],
       parking: Boolean(extractedData.parking),
       reraNumber: extractedData.reraNumber,
       nearbyMetro: extractedData.nearbyMetro,
@@ -364,7 +416,7 @@ const uploadBrochureAndImages = asyncHandler(async (req, res) => {
  */
 const createProperty = asyncHandler(async (req, res) => {
   const property = await Property.create({
-    ...req.body,
+    ...stripAeFields(req.body, req.org),
     ownerId: req.user.id,
   });
   return new ApiResponse(201, { property }, "Property created").send(res);
@@ -402,7 +454,11 @@ const listProperties = asyncHandler(async (req, res) => {
   if (city) filter.city = new RegExp(`^${city}$`, "i");
   if (propertyType) filter.propertyType = new RegExp(`^${propertyType}$`, "i");
   if (bhk) filter.bhk = bhk;
-  if (availability) filter.availability = availability === "available" ? { $nin: ["booked", "sold"] } : availability;
+  if (availability)
+    filter.availability =
+      availability === "available"
+        ? { $nin: ["booked", "sold"] }
+        : availability;
   if (search) filter.$text = { $search: search };
 
   // Budget overlap: a property matches if its range overlaps the requested range at all.
@@ -446,7 +502,7 @@ const getProperty = asyncHandler(async (req, res) => {
 const updateProperty = asyncHandler(async (req, res) => {
   const property = await Property.findOneAndUpdate(
     { _id: req.params.id, ...scopeToOwner(req) },
-    { $set: req.body },
+    { $set: stripAeFields(req.body, req.org) },
     { new: true, runValidators: true },
   );
   if (!property) throw ApiError.notFound("Property not found");

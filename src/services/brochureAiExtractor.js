@@ -12,7 +12,33 @@ const ai = new GoogleGenAI({
 
 const { MODEL_CHAIN } = require("./ai/geminiClient");
 
-async function extractPropertyDataWithAI(brochureUrl) {
+// Sirf AE (Dubai) brochure ke liye prompt me jodta hai. IN ka prompt same rehta hai.
+// Permit / escrow rules: verify with local counsel.
+const AE_EXTRA_PROMPT = `
+
+ADDITIONAL FIELDS FOR UAE (DUBAI) BROCHURES:
+Also include these extra keys in the same JSON object:
+
+  "permitNumber": null,
+  "permitExpiry": null,
+  "developerName": null,
+  "handoverDate": null,
+  "escrowAccountNote": null,
+  "isFreehold": null,
+  "serviceChargePerSqft": null,
+  "currency": null
+
+Rules for these extra keys:
+- permitNumber: the advertising permit (Trakheesi) number exactly as printed. If it is not printed, return null. Never guess or complete a number.
+- permitExpiry and handoverDate: format YYYY-MM-DD, or null if unclear.
+- developerName: the developer company name exactly as printed.
+- escrowAccountNote: a short note only if the brochure mentions an escrow account, else null.
+- isFreehold: true or false only if clearly stated, else null.
+- serviceChargePerSqft: a number (per sq ft per year) or null.
+- currency: a 3-letter code such as AED if prices are shown, else null.
+`;
+
+async function extractPropertyDataWithAI(brochureUrl, opts = {}) {
   if (!brochureUrl) {
     throw new Error("Brochure URL is required");
   }
@@ -113,7 +139,11 @@ Return exactly this JSON structure:
   // Har model par 2 attempt, phir agla model.
   const ATTEMPTS_PER_MODEL = Number(process.env.GEMINI_ATTEMPTS_PER_MODEL || 2);
   for (const model of MODEL_CHAIN) {
-    for (let attempt = 1; attempt <= ATTEMPTS_PER_MODEL && !response; attempt++) {
+    for (
+      let attempt = 1;
+      attempt <= ATTEMPTS_PER_MODEL && !response;
+      attempt++
+    ) {
       try {
         response = await ai.models.generateContent({
           model,
@@ -123,7 +153,7 @@ Return exactly this JSON structure:
               uploadedFile.uri,
               uploadedFile.mimeType || "application/pdf",
             ),
-            prompt,
+            opts.isAe ? prompt + AE_EXTRA_PROMPT : prompt,
           ]),
 
           config: {
@@ -137,8 +167,10 @@ Return exactly this JSON structure:
           `[brochure-ai] Model ${model} attempt ${attempt}/${ATTEMPTS_PER_MODEL} failed: ${err.message}`,
         );
         // 404 = model retire ho gaya, same model par dobara try karna bekaar hai
-        if (/404|not found|no longer available/i.test(String(err.message))) break;
-        if (attempt < ATTEMPTS_PER_MODEL) await new Promise((r) => setTimeout(r, 800));
+        if (/404|not found|no longer available/i.test(String(err.message)))
+          break;
+        if (attempt < ATTEMPTS_PER_MODEL)
+          await new Promise((r) => setTimeout(r, 800));
       }
     }
     if (response) break;

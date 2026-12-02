@@ -1,0 +1,19 @@
+{
+  "input": {
+    "from": "no-reply@dubizzle.com",
+    "subject": "dubizzle enquiry",
+    "text": "Name: Test Buyer\nPhone: 00971 52 111 2233\nEmail: buyer.dbz@example.com\nRef No: DBZ-TEST-3003\nAgent Name: Test Agent\nMessage: What is the payment plan?"
+  },
+  "expected": {
+    "source": "dubizzle",
+    "name": "Test Buyer",
+    "phone": "971521112233",
+    "email": "buyer.dbz@example.com",
+    "project": null,
+    "city": null,
+    "message": "What is the payment plan?",
+    "sourceDetail": "dubizzle enquiry",
+    "listingRef": "DBZ-TEST-3003",
+    "agent": "Test Agent"
+  }
+}

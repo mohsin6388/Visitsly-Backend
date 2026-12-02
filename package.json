@@ -12,6 +12,7 @@
     "migrate:lead-contact-indexes": "node src/scripts/migrateLeadContactIndexes.js",
     "saas:migrate": "node src/scripts/migrateToSaas.js",
     "seed:superadmin": "node src/utils/seedSuperAdmin.js",
+    "seed:demo-dubai": "node src/scripts/seedDemoDubai.js",
     "test:saas": "node test/saas-pricing.smoke.js",
     "test:voice": "node test/voice-realtime.smoke.js && node test/voice-leadcall.smoke.js",
     "test:language": "node test/language.smoke.js",
@@ -24,7 +25,9 @@
     "test:market": "node --test test/marketTime.test.js",
     "test:market:smoke": "node --test test/marketSmoke.test.js",
     "test:ae-invoices": "node test/ae-invoices.smoke.js",
-    "test:ae-compliance": "node test/ae-compliance.smoke.js && node test/chat-and-calls.smoke.js"
+    "test:ae-compliance": "node test/ae-compliance.smoke.js && node test/chat-and-calls.smoke.js",
+    "test:ae-realestate": "node test/ae-realestate.smoke.js",
+    "test:ae-quotes": "node test/portal-webhook.smoke.js && node test/ae-quotes.smoke.js"
   },
   "dependencies": {
     "@google/genai": "^2.27.0",

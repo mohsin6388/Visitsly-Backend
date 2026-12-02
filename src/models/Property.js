@@ -77,9 +77,39 @@ const propertySchema = new Schema(
     isActive: { type: Boolean, default: true },
 
     // Excel-mode inventory status. Only "available" units are suggested by the AI.
-    availability: { type: String, enum: ["available", "booked", "sold"], default: "available", index: true },
+    availability: {
+      type: String,
+      enum: ["available", "booked", "sold"],
+      default: "available",
+      index: true,
+    },
     floor: { type: String, trim: true, default: "" },
     possession: { type: String, trim: true, default: "" },
+
+    // ---- AE (Dubai) optional fields. IN orgs me khaali rehte hain. ----
+    // Permit / escrow rules: verify with local counsel.
+    permitNumber: { type: String, trim: true },
+    permitExpiry: { type: Date },
+    permitQrUrl: { type: String, trim: true },
+    developerName: { type: String, trim: true },
+    handoverDate: { type: Date },
+    escrowAccountNote: { type: String, trim: true },
+    isFreehold: { type: Boolean },
+    serviceChargePerSqft: { type: Number },
+    currency: { type: String, trim: true, uppercase: true },
+    isDemo: { type: Boolean },
+    portalRefs: {
+      type: [
+        new Schema(
+          {
+            portal: { type: String, trim: true, lowercase: true }, // propertyfinder / bayut / dubizzle
+            ref: { type: String, trim: true },
+          },
+          { _id: false },
+        ),
+      ],
+      default: undefined, // IN docs me khaali [] bhi save na ho
+    },
   },
   { timestamps: true },
 );

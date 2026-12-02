@@ -1,0 +1,11 @@
+{
+  "input": {
+    "from": "Gmail Team <forwarding-noreply@google.com>",
+    "subject": "Gmail Forwarding Confirmation - Receive Mail from test@example.com",
+    "text": "test@example.com has requested to automatically forward mail to your email address. Confirmation code: 000000000"
+  },
+  "expected": {
+    "source": "gmail_forwarding",
+    "forwardingConfirmation": true
+  }
+}

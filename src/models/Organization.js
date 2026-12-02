@@ -35,6 +35,7 @@ const organizationSchema = new Schema(
     },
     gstin: { type: String, trim: true, default: "" },
     taxId: { type: String, trim: true, default: "" },
+    brokerOrn: { type: String, trim: true },
     billingEmail: { type: String, trim: true, lowercase: true, default: "" },
     phone: { type: String, trim: true, default: "" },
 
@@ -244,6 +245,10 @@ const organizationSchema = new Schema(
       metaPageName: { type: String, default: null },
       metaPageTokenEncrypted: { type: String, default: null, select: false },
       metaConnectedAt: { type: Date, default: null },
+      // Dubai portal webhook secret (sirf hash; kabhi plain nahi). AE orgs only use karte hain.
+      portalSecretHash: { type: String, default: null, select: false },
+      portalSecretLast4: { type: String, default: null },
+      portalSecretRotatedAt: { type: Date, default: null },
     },
 
     // ---- Lead routing ----

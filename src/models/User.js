@@ -1,9 +1,9 @@
-const mongoose = require('mongoose');
-const bcrypt = require('bcryptjs');
+const mongoose = require("mongoose");
+const bcrypt = require("bcryptjs");
 
 const { Schema } = mongoose;
 
-const ROLES = ['admin', 'builder', 'broker'];
+const ROLES = ["admin", "builder", "broker"];
 
 const userSchema = new Schema(
   {
@@ -25,29 +25,56 @@ const userSchema = new Schema(
     pendingSignup: {
       companyName: { type: String, trim: true },
       slug: { type: String, lowercase: true, trim: true },
-      city: { type: String, trim: true, default: '' },
-      businessType: { type: String, enum: ['broker', 'agency', 'builder', 'other'], default: 'broker' },
-      phone: { type: String, trim: true, default: '' },
+      city: { type: String, trim: true, default: "" },
+      businessType: {
+        type: String,
+        enum: ["broker", "agency", "builder", "other"],
+        default: "broker",
+      },
+      phone: { type: String, trim: true, default: "" },
       plan: { type: String, default: null },
-      country: { type: String, default: 'IN' },
+      country: { type: String, default: "IN" },
     },
     phone: { type: String, trim: true },
+    brnNumber: { type: String, trim: true },
     passwordHash: { type: String, required: true, select: false },
-    role: { type: String, enum: ROLES, required: true, default: 'broker' },
+    role: { type: String, enum: ROLES, required: true, default: "broker" },
 
     // ---- SaaS ----
     // Company (tenant) this user belongs to. Platform super-admins have none.
-    orgId: { type: Schema.Types.ObjectId, ref: 'Organization', default: null, index: true },
+    orgId: {
+      type: Schema.Types.ObjectId,
+      ref: "Organization",
+      default: null,
+      index: true,
+    },
     // Permission inside the company: owner (everything) or agent (only what the owner switched on,
     // and only leads assigned to them). 'manager' is a legacy value, treated as 'agent' on read.
-    orgRole: { type: String, enum: ['owner', 'agent', 'manager'], default: 'owner' },
+    orgRole: {
+      type: String,
+      enum: ["owner", "agent", "manager"],
+      default: "owner",
+    },
     // Agent permission toggles (see services/saas/permissions.js). Keys that were never stored use the defaults.
     permissions: {
-      type: new Schema({
-        dashboard: Boolean, leads: Boolean, inbox: Boolean, whatsappLeads: Boolean, siteVisits: Boolean, followUps: Boolean, properties: Boolean,
-        leadCreate: Boolean, leadImport: Boolean, leadEdit: Boolean, leadDelete: Boolean, chatReply: Boolean,
-        showFullPhone: Boolean,
-      }, { _id: false }),
+      type: new Schema(
+        {
+          dashboard: Boolean,
+          leads: Boolean,
+          inbox: Boolean,
+          whatsappLeads: Boolean,
+          siteVisits: Boolean,
+          followUps: Boolean,
+          properties: Boolean,
+          leadCreate: Boolean,
+          leadImport: Boolean,
+          leadEdit: Boolean,
+          leadDelete: Boolean,
+          chatReply: Boolean,
+          showFullPhone: Boolean,
+        },
+        { _id: false },
+      ),
       default: undefined,
     },
     // PropAI staff — can see every company from the Platform admin panel.
@@ -69,7 +96,7 @@ const userSchema = new Schema(
 
     lastLoginAt: { type: Date, default: null },
   },
-  { timestamps: true }
+  { timestamps: true },
 );
 
 userSchema.index(
@@ -77,12 +104,12 @@ userSchema.index(
   {
     expireAfterSeconds: 0,
     partialFilterExpression: { emailVerified: false },
-    name: 'unverified_email_signup_ttl',
-  }
+    name: "unverified_email_signup_ttl",
+  },
 );
 
-userSchema.pre('save', async function preSave(next) {
-  if (!this.isModified('passwordHash')) return next();
+userSchema.pre("save", async function preSave(next) {
+  if (!this.isModified("passwordHash")) return next();
   // passwordHash field is set to the PLAIN password by callers (see setPassword),
   // then hashed here on save so it's never persisted in plain text.
   if (!this._plainPassword) return next();
@@ -116,4 +143,4 @@ userSchema.methods.toSafeJSON = function toSafeJSON() {
 
 userSchema.statics.ROLES = ROLES;
 
-module.exports = mongoose.model('User', userSchema);
+module.exports = mongoose.model("User", userSchema);

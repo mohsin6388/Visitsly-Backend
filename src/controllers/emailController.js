@@ -218,7 +218,7 @@ const details = asyncHandler(async (req, res) => {
     $dateToString: {
       format: "%Y-%m-%d",
       date: { $ifNull: ["$sentAt", "$createdAt"] },
-      timezone: TZ,
+      timezone: orgTime.tzOf(req.org),
     },
   };
   const bucket = {

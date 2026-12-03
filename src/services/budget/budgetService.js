@@ -75,7 +75,7 @@ async function computeSpend(orgDoc) {
   let whatsapp = {
     cost: 0,
     estimated: true,
-    currency: budget.currency || "INR",
+    currency: budget.currency || orgDoc.currency || "INR",
     lines: [],
     error: null,
   };
@@ -89,7 +89,8 @@ async function computeSpend(orgDoc) {
     else {
       const useMetaCost =
         usage.costAvailable &&
-        (usage.currency || "INR") === (budget.currency || "INR");
+        (usage.currency || "INR") ===
+          (budget.currency || orgDoc.currency || "INR");
       for (const c of usage.byCategory || []) {
         const key = String(c.category || "")
           .toLowerCase()
@@ -146,7 +147,7 @@ async function computeSpend(orgDoc) {
       start: period.start,
       end: period.end,
     },
-    currency: budget.currency || "INR",
+    currency: budget.currency || orgDoc.currency || "INR",
     amount,
     total,
     percent: amount > 0 ? Math.round((total / amount) * 1000) / 10 : 0,

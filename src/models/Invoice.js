@@ -53,6 +53,10 @@ const invoiceSchema = new Schema(
     taxAmount: { type: Number },
     // AE only: vat | reverse_charge | none (India invoices par set nahi hota).
     taxMode: { type: String },
+    // Placeholder (UAE e-invoicing baad me). Abhi koi logic nahi.
+    invoiceMeta: {
+      eInvoiceStatus: { type: String, default: "not_applicable" },
+    },
     // Snapshot of the buyer at payment time.
     billedTo: {
       name: { type: String },

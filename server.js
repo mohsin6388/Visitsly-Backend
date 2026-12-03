@@ -37,6 +37,29 @@ const {
     );
 
   server.listen(env.port, async () => {
+    // Production safety warnings (sirf log, kuch rokta nahi)
+    if (env.nodeEnv === "production") {
+      const weak = (v) =>
+        !v || String(v).includes("change_me") || String(v).length < 32;
+      if (
+        weak(process.env.JWT_ACCESS_SECRET) ||
+        weak(process.env.JWT_REFRESH_SECRET)
+      ) {
+        console.warn(
+          "[security] JWT secrets weak/default hain. 64+ character random secrets lagao.",
+        );
+      }
+      if (!process.env.META_WHATSAPP_APP_SECRET) {
+        console.warn(
+          "[security] META_WHATSAPP_APP_SECRET khali hai: WhatsApp webhook signature check skip hoga.",
+        );
+      }
+      if (process.env.COOKIE_SECURE !== "true") {
+        console.warn(
+          "[security] COOKIE_SECURE true nahi hai (HTTPS par true hona chahiye).",
+        );
+      }
+    }
     logger.info(`[server] Listening on port ${env.port} (${env.nodeEnv})`);
 
     // Email domain authentication: light re-check of pending DNS every 30 min.

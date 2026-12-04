@@ -160,10 +160,12 @@ const estimate = asyncHandler(async (req, res) => {
 /* Delivery details: sent / failed, din ke hisaab se                   */
 /* ------------------------------------------------------------------ */
 
-function istRange(from, to) {
+function istRange(from, to, tz) {
   const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
-  const start = isDay(from) ? new Date(`${from}T00:00:00+05:30`) : null;
-  const end = isDay(to) ? new Date(`${to}T23:59:59.999+05:30`) : null;
+  const start = isDay(from) ? orgTime.atLocal(tz, from) : null;
+  const end = isDay(to)
+    ? new Date(orgTime.atLocal(tz, to, "23:59").getTime() + 59999)
+    : null;
   return { start, end };
 }
 
@@ -187,7 +189,7 @@ const details = asyncHandler(async (req, res) => {
     Math.max(1, Number.parseInt(req.query.limit, 10) || 25),
   );
   const base = { ...ownerFilter(req), direction: "outbound", kind: "campaign" };
-  const range = istRange(req.query.from, req.query.to);
+  const range = istRange(req.query.from, req.query.to, orgTime.tzOf(req.org));
   const and = [base];
   const dateFilter = dateClause(range);
   if (dateFilter) and.push(dateFilter);

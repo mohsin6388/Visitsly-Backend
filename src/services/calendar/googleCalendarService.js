@@ -24,7 +24,10 @@ let cachedClient = null;
 /** Org ka timezone (org.timezone set ho to), warna null => purana default (env / Kolkata). */
 function orgTz() {
   const org = tenantContext.getOrg();
-  return org && orgTime.isValidTz(org.timezone) ? org.timezone : null;
+  if (!org) return null;
+  if (orgTime.isValidTz(org.timezone)) return org.timezone;
+  const tz = orgTime.tzOf(org); // market default (AE => Gulf time)
+  return tz !== orgTime.DEFAULT_TZ ? tz : null; // IN => null, same as before
 }
 
 function isConfigured() {

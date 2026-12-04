@@ -668,7 +668,7 @@ async function reserveAiConversation(conversation) {
       `[ai] AI conversation limit reached for org ${org._id} (${limit.limit})`,
     );
     try {
-      const start = new Date(`${month}-01T00:00:00+05:30`);
+      const start = orgTime.atLocal(orgTime.tzOf(org), `${month}-01`);
       const already = await Notification.findOne({
         userId: org.ownerUserId,
         type: "plan_limit",

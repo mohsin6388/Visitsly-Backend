@@ -336,7 +336,11 @@ async function scheduleCampaignJobs({ campaign, leads, tz }) {
 /** When the first batch of a campaign is due (startDate + sendTime, India time). */
 function campaignStartsAt(c) {
   if (!c?.startDate) return null;
-  const d = new Date(`${c.startDate}T${c.sendTime || "10:00"}:00+05:30`);
+  const d = orgTime.atLocal(
+    orgTime.tzOf(require("../../context/tenantContext").getOrg()),
+    String(c.startDate),
+    c.sendTime || "10:00",
+  );
   return Number.isNaN(d.getTime()) ? null : d;
 }
 

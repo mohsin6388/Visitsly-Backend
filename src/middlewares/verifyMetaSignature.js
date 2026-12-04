@@ -1,6 +1,8 @@
-const crypto = require('crypto');
-const env = require('../config/env');
-const logger = require('../utils/logger');
+const crypto = require("crypto");
+const env = require("../config/env");
+const logger = require("../utils/logger");
+
+let warnedNoSecret = false; // warn only once per process (no log spam)
 
 /**
  * Verifies the `X-Hub-Signature-256` header Meta sends on every WhatsApp
@@ -13,23 +15,45 @@ const logger = require('../utils/logger');
  * Dashboard -> Settings -> Basic -> App Secret.
  */
 function verifyMetaSignature(req, res, next) {
-  if (!env.metaWhatsapp.appSecret) return next(); // not configured — skip check
+  if (!env.metaWhatsapp.appSecret) {
+    if (process.env.NODE_ENV === "production") {
+      if (process.env.STRICT_PROD_ENV === "true") {
+        logger.error(
+          "[whatsapp] META_WHATSAPP_APP_SECRET is empty in production (STRICT_PROD_ENV=true) — rejecting webhook POST",
+        );
+        return res.sendStatus(401);
+      }
+      if (!warnedNoSecret) {
+        warnedNoSecret = true;
+        logger.warn(
+          "[whatsapp] META_WHATSAPP_APP_SECRET is empty in production — webhook signature is NOT verified. Set it, then set STRICT_PROD_ENV=true.",
+        );
+      }
+    }
+    return next();
+  }
 
-  const signatureHeader = req.get('X-Hub-Signature-256'); // "sha256=<hex>"
+  const signatureHeader = req.get("X-Hub-Signature-256"); // "sha256=<hex>"
   if (!signatureHeader || !req.rawBody) {
-    logger.warn('[whatsapp] Webhook POST missing signature header or raw body — rejecting');
+    logger.warn(
+      "[whatsapp] Webhook POST missing signature header or raw body — rejecting",
+    );
     return res.sendStatus(401);
   }
 
   const expected =
-    'sha256=' + crypto.createHmac('sha256', env.metaWhatsapp.appSecret).update(req.rawBody).digest('hex');
+    "sha256=" +
+    crypto
+      .createHmac("sha256", env.metaWhatsapp.appSecret)
+      .update(req.rawBody)
+      .digest("hex");
 
   const a = Buffer.from(signatureHeader);
   const b = Buffer.from(expected);
   const valid = a.length === b.length && crypto.timingSafeEqual(a, b);
 
   if (!valid) {
-    logger.warn('[whatsapp] Webhook POST signature mismatch — rejecting');
+    logger.warn("[whatsapp] Webhook POST signature mismatch — rejecting");
     return res.sendStatus(401);
   }
 

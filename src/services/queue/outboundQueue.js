@@ -27,7 +27,7 @@ const oid = (id) => new mongoose.Types.ObjectId(String(id));
 /* ------------------------------------------------------------------ */
 
 /** Aaj ki date IST mein, 'YYYY-MM-DD' */
-function todayIST() {
+function todayIST(tz) {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: tz || "Asia/Kolkata",
     year: "numeric",

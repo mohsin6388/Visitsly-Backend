@@ -18,6 +18,32 @@ const {
   // Prices come from PRICE_* env vars; log any invalid value (falls back to defaults).
   require("./src/config/pricing").logPricingWarnings();
 
+  // B1: production env checks. STRICT_PROD_ENV=true -> exit, otherwise warn only.
+  {
+    const problems = require("./src/config/prodEnvCheck").getProdEnvProblems();
+    if (problems.length) {
+      const strict = process.env.STRICT_PROD_ENV === "true";
+      console.error("==================================================");
+      console.error(
+        `[security] ${problems.length} production env problem(s) found:`,
+      );
+      for (const p of problems) {
+        console.error(`[security]   - ${p.name}: ${p.reason}`);
+      }
+      if (strict) {
+        console.error(
+          "[security] STRICT_PROD_ENV=true, refusing to start. Fix the variables above and restart.",
+        );
+        console.error("==================================================");
+        process.exit(1);
+      }
+      console.error(
+        "[security] Starting anyway because STRICT_PROD_ENV is not 'true'. Set STRICT_PROD_ENV=true after fixing these.",
+      );
+      console.error("==================================================");
+    }
+  }
+
   await connectDB();
 
   const server = http.createServer(app);

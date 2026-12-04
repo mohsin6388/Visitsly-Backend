@@ -96,27 +96,21 @@ async function launchCampaign({ ownerId, userId, ip, rows, leadIds, config }) {
     (lead) => selectedChannels.email && Boolean(lead.email),
   );
   if (selectedChannels.whatsapp && !config.whatsappTemplateName) {
-    throw ApiError.badRequest(
-      "Select an approved template for bulk WhatsApp.",
-    );
+    throw ApiError.badRequest("Select an approved template for bulk WhatsApp.");
   }
   if (
     selectedChannels.whatsapp &&
     !whatsappLeads.length &&
     !selectedChannels.email
   ) {
-    throw ApiError.badRequest(
-      "Selected leads have no valid WhatsApp numbers.",
-    );
+    throw ApiError.badRequest("Selected leads have no valid WhatsApp numbers.");
   }
   if (
     selectedChannels.email &&
     !emailLeads.length &&
     !selectedChannels.whatsapp
   ) {
-    throw ApiError.badRequest(
-      "Selected leads have no valid email addresses.",
-    );
+    throw ApiError.badRequest("Selected leads have no valid email addresses.");
   }
   if (selectedChannels.email && !config.emailSubject?.trim()) {
     throw ApiError.badRequest("Email subject required.");
@@ -133,13 +127,20 @@ async function launchCampaign({ ownerId, userId, ip, rows, leadIds, config }) {
     }
     if (tenantOrg) {
       const emailWallet = require("../email/emailWallet");
-      const freshOrg = await require("../../models/Organization").findById(tenantOrg._id).select("emailWallet").lean();
+      const freshOrg = await require("../../models/Organization")
+        .findById(tenantOrg._id)
+        .select("emailWallet")
+        .lean();
       const estimate = emailWallet.estimate(freshOrg, emailLeads.length);
       if (!estimate.enough) {
-        throw new ApiError(402, `Your email wallet has about ${estimate.emailsLeft.toLocaleString("en-IN")} emails left, but this campaign needs ${estimate.emails.toLocaleString("en-IN")}. Recharge your email wallet in Email → Setup.`, {
-          code: "EMAIL_WALLET_LOW",
-          estimate,
-        });
+        throw new ApiError(
+          402,
+          `Your email wallet has about ${estimate.emailsLeft.toLocaleString("en-IN")} emails left, but this campaign needs ${estimate.emails.toLocaleString("en-IN")}. Recharge your email wallet in Email → Setup.`,
+          {
+            code: "EMAIL_WALLET_LOW",
+            estimate,
+          },
+        );
       }
     }
   }
@@ -157,16 +158,25 @@ async function launchCampaign({ ownerId, userId, ip, rows, leadIds, config }) {
   }
   // Never message more contacts than "per day × days" allows. With fewer
   // contacts the campaign simply ends earlier (no empty days are created).
-  const durationDays = Number(config.durationDays) > 0 ? Math.floor(Number(config.durationDays)) : null;
-  const capacity = durationDays ? Math.max(1, Number(config.dailyLimit) || 1) * durationDays : Infinity;
+  const durationDays =
+    Number(config.durationDays) > 0
+      ? Math.floor(Number(config.durationDays))
+      : null;
+  const capacity = durationDays
+    ? Math.max(1, Number(config.dailyLimit) || 1) * durationDays
+    : Infinity;
   const eligibleLeads = matchingLeads.slice(0, capacity);
   const notScheduled = matchingLeads.length - eligibleLeads.length;
 
   // SaaS plan limit: total bulk messages (trial total / paid per month).
   if (tenantOrg) {
     const planned =
-      (selectedChannels.whatsapp ? eligibleLeads.filter((l) => Boolean(l.phone)).length : 0) +
-      (selectedChannels.email ? eligibleLeads.filter((l) => Boolean(l.email)).length : 0);
+      (selectedChannels.whatsapp
+        ? eligibleLeads.filter((l) => Boolean(l.phone)).length
+        : 0) +
+      (selectedChannels.email
+        ? eligibleLeads.filter((l) => Boolean(l.email)).length
+        : 0);
     require("../saas/subscription").assertBulkMessagesAllowed(planned);
   }
 
@@ -184,7 +194,9 @@ async function launchCampaign({ ownerId, userId, ip, rows, leadIds, config }) {
     );
   }
 
-  const today = todayIST();
+  const today = todayIST(
+    tenantOrg ? require("../../utils/time").tzOf(tenantOrg) : undefined,
+  );
   const startDate =
     config.startDate && config.startDate >= today ? config.startDate : today;
   const campaign = await Campaign.create({

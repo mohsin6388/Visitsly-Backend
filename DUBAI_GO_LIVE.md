@@ -5,29 +5,29 @@ Code ka kaam ho chuka hai, yahan sirf **setup aur approvals** hain.
 
 ## 1. Env (production server par, git me nahi)
 
-| Variable | Value | Note |
-|---|---|---|
-| `NODE_ENV` | `production` | |
-| `TAX_RATE_AED` | `0` ya `0.05` | **0.05 tabhi jab VAT-registered ho (CA se confirm)** |
-| `AE_TAX_MODE` | `vat` | `reverse_charge` ya `none` bhi ho sakta hai (CA batayega) |
-| `INVOICE_AE_COMPANY_NAME` | company ka naam | |
-| `INVOICE_AE_ADDRESS` | address | |
-| `INVOICE_AE_EMAIL`, `INVOICE_AE_PHONE` | billing contact | |
-| `INVOICE_AE_TRN` | 15 digit TRN | **TRN milne ke baad hi** |
-| `INVOICE_ARABIC_FONT` | font file ka path | Noto Naskh Arabic, server par rakho |
-| `SEND_WINDOW_AE` | `09:00-18:00` | UAE leads ko marketing sirf is window me |
-| `ADGUARD_ENFORCE` | `false` -> `true` | `true` tabhi jab saari Dubai properties me permit + expiry ho |
-| `RAZORPAY_INTL_ENABLED` | `false` -> `true` | `true` tabhi jab Razorpay International Payments approve ho |
-| `VOICE_UAE_ENABLED` | `false` | Lawyer clear kare tab hi `true` |
-| `VOICE_UAE_CALL_HOURS` | `9-18` | |
-| `DNCR_API_URL`, `DNCR_API_KEY` | provider se | UAE calling ke liye |
-| `DLD_FEE_PCT`, `DLD_ADMIN_FEE`, `OQOOD_FEE`, `TRUSTEE_FEE` | DLD ki official list se | Cost sheet ke numbers, verify karo |
-| `AGENT_COMMISSION_PCT`, `COMMISSION_VAT_PCT` | `2`, `5` | |
-| `PRIVACY_URL`, `TERMS_URL` | asli links | |
-| `DELETE_GRACE_DAYS` | `30` | Account delete ke baad purge |
-| `PORTAL_WEBHOOK_RATE_MAX` | `600` | |
-| `META_WHATSAPP_APP_SECRET` | Meta app secret | **Zaroori**, nahi to webhook signature check skip hota hai |
-| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | lambe random (64+) | Default mat rakho |
+| Variable                                                   | Value                   | Note                                                          |
+| ---------------------------------------------------------- | ----------------------- | ------------------------------------------------------------- |
+| `NODE_ENV`                                                 | `production`            |                                                               |
+| `TAX_RATE_AED`                                             | `0` ya `0.05`           | **0.05 tabhi jab VAT-registered ho (CA se confirm)**          |
+| `AE_TAX_MODE`                                              | `vat`                   | `reverse_charge` ya `none` bhi ho sakta hai (CA batayega)     |
+| `INVOICE_AE_COMPANY_NAME`                                  | company ka naam         |                                                               |
+| `INVOICE_AE_ADDRESS`                                       | address                 |                                                               |
+| `INVOICE_AE_EMAIL`, `INVOICE_AE_PHONE`                     | billing contact         |                                                               |
+| `INVOICE_AE_TRN`                                           | 15 digit TRN            | **TRN milne ke baad hi**                                      |
+| `INVOICE_ARABIC_FONT`                                      | font file ka path       | Noto Naskh Arabic, server par rakho                           |
+| `SEND_WINDOW_AE`                                           | `09:00-18:00`           | UAE leads ko marketing sirf is window me                      |
+| `ADGUARD_ENFORCE`                                          | `false` -> `true`       | `true` tabhi jab saari Dubai properties me permit + expiry ho |
+| `RAZORPAY_INTL_ENABLED`                                    | `false` -> `true`       | `true` tabhi jab Razorpay International Payments approve ho   |
+| `VOICE_UAE_ENABLED`                                        | `false`                 | Lawyer clear kare tab hi `true`                               |
+| `VOICE_UAE_CALL_HOURS`                                     | `9-18`                  |                                                               |
+| `DNCR_API_URL`, `DNCR_API_KEY`                             | provider se             | UAE calling ke liye                                           |
+| `DLD_FEE_PCT`, `DLD_ADMIN_FEE`, `OQOOD_FEE`, `TRUSTEE_FEE` | DLD ki official list se | Cost sheet ke numbers, verify karo                            |
+| `AGENT_COMMISSION_PCT`, `COMMISSION_VAT_PCT`               | `2`, `5`                |                                                               |
+| `PRIVACY_URL`, `TERMS_URL`                                 | asli links              |                                                               |
+| `DELETE_GRACE_DAYS`                                        | `30`                    | Account delete ke baad purge                                  |
+| `PORTAL_WEBHOOK_RATE_MAX`                                  | `600`                   |                                                               |
+| `META_WHATSAPP_APP_SECRET`                                 | Meta app secret         | **Zaroori**, nahi to webhook signature check skip hota hai    |
+| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`                  | lambe random (64+)      | Default mat rakho                                             |
 
 Env badalne ke baad service **restart** karo.
 

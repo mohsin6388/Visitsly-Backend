@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 const { Schema } = mongoose;
+const logger = require("../utils/logger");
 
 /** One row per successful (or failed) subscription payment — shown on the Billing page. */
 const invoiceSchema = new Schema(
@@ -80,8 +81,35 @@ const invoiceSchema = new Schema(
     emailAttempts: { type: Number, default: 0 },
     // "Email me a copy" limit: 5 per invoice per day.
     emailResends: { day: { type: String }, count: { type: Number } },
+    // Crash safety (B2): "claimed" when paid is recorded, "done" once the plan / add-on is applied. Old rows have neither.
+    applyState: { type: String },
+    applyAt: { type: Date },
   },
   { timestamps: true },
 );
 
-module.exports = mongoose.model("Invoice", invoiceSchema);
+// B2: one invoice per Razorpay payment. Partial: only non-empty string payment ids,
+// so offline rows (no payment id) are never affected. orgId is in the key only because
+// the old non-unique index razorpayPaymentId_1 already exists (same key + different
+// options can conflict on older MongoDB). Razorpay payment ids are globally unique anyway.
+invoiceSchema.index(
+  { razorpayPaymentId: 1, orgId: 1 },
+  {
+    unique: true,
+    name: "razorpayPaymentId_orgId_unique_partial",
+    partialFilterExpression: { razorpayPaymentId: { $gt: "" } },
+  },
+);
+
+const Invoice = mongoose.model("Invoice", invoiceSchema);
+
+// If old duplicates exist the unique index cannot build: only log, never crash startup.
+Invoice.on("index", (err) => {
+  if (err)
+    logger.warn(
+      "[invoice] index build failed (duplicate payment ids in old data?)",
+      { error: err.message },
+    );
+});
+
+module.exports = Invoice;

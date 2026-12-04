@@ -50,6 +50,16 @@ function currencyNotEnabled(currency, orgId, what) {
   );
 }
 
+/** Account deletion requested: no new payment may start (checkout / plan order / add-on). */
+function assertNotScheduledForDeletion(org) {
+  if (!org?.deletion?.requestedAt) return;
+  const err = ApiError.conflict(
+    "This account is scheduled for deletion. Contact support to cancel the deletion before paying.",
+  );
+  err.details = { code: "ACCOUNT_DELETION_REQUESTED" };
+  throw err;
+}
+
 function rzpFail(err, fallback) {
   const e = err.response?.data?.error;
   logger.error("[billing] Razorpay API error", { error: e || err.message });
@@ -71,6 +81,12 @@ async function invoicePaid(invoiceId) {
       error: err.message,
     });
   }
+}
+
+/** Razorpay payment time (epoch seconds, `created_at`) → Date; undefined when missing. */
+function razorpayTime(payment) {
+  const s = Number(payment?.created_at);
+  return Number.isFinite(s) && s > 0 ? new Date(s * 1000) : undefined;
 }
 
 /** The currency this company is billed in (from its signup country). */
@@ -110,8 +126,10 @@ function quote(org, planCode, cycle, currencyOverride, extras = {}) {
   const coupon = extras.coupon || null;
   const couponDiscount = pricingService.couponDiscount(coupon, base, currency);
   const subtotal = Math.round((base - couponDiscount) * 100) / 100;
-  const taxRate = pricing.taxRate(currency);
-  const priceWithTax = pricing.withTax(subtotal, currency);
+  // One shared function for the charged amount AND the invoice tax (AE: AE_TAX_MODE, buyer = org).
+  const tax = invoiceService.taxForCharge(subtotal, currency, org);
+  const taxRate = tax.taxRate;
+  const priceWithTax = tax.total;
   if (coupon && !(priceWithTax > 0)) {
     throw ApiError.badRequest(
       "This coupon cannot be used on this plan because it would make the total zero.",
@@ -145,6 +163,7 @@ function quote(org, planCode, cycle, currencyOverride, extras = {}) {
     couponDiscount,
     subtotal,
     taxAmount: Math.round((priceWithTax - subtotal) * 100) / 100,
+    ...(tax.taxMode ? { taxMode: tax.taxMode } : {}), // AE only; India API shape unchanged
     total: priceWithTax,
     priceWithTax,
     // No setup fee any more; the fields stay (always 0) for older clients.
@@ -223,10 +242,16 @@ function assertPlanChangeAllowed(org, planCode, cycle) {
   }
 }
 
-async function ensurePlanId(planCode, cycle, amount, currency = "INR") {
+async function ensurePlanId(
+  planCode,
+  cycle,
+  amount,
+  currency = "INR",
+  buyer = null,
+) {
   const envKey = `RAZORPAY_PLAN_${planCode.toUpperCase()}_${cycle.toUpperCase()}${currency === "INR" ? "" : `_${currency}`}`;
   const amountMinor = pricing.toMinor(
-    pricing.withTax(amount, currency),
+    invoiceService.taxForCharge(amount, currency, buyer).total,
     currency,
   );
   const standardPrice = pricing.planPrice(planCode, currency);
@@ -301,6 +326,7 @@ async function createCheckout(
   }
 
   const org = await Organization.findById(orgId).lean();
+  assertNotScheduledForDeletion(org);
   assertPlanChangeAllowed(org, plan.code, cycle);
   const prefill = {
     name: user?.name || "",
@@ -322,7 +348,13 @@ async function createCheckout(
   let sub;
   try {
     try {
-      planId = await ensurePlanId(plan.code, cycle, q.subtotal, q.currency);
+      planId = await ensurePlanId(
+        plan.code,
+        cycle,
+        q.subtotal,
+        q.currency,
+        org,
+      );
     } catch (err) {
       if (err.code !== "CURRENCY_NOT_ENABLED") throw err;
       // International payments not enabled on the Razorpay account yet → bill in INR.
@@ -375,7 +407,9 @@ async function createCheckout(
     return createPlanOrder(orgId, org, plan, cycle, prefill, { couponCode });
   }
 
-  await Organization.updateOne(
+  // Atomic swap: `before` is the org as it was just before this write, so the pointer we
+  // overwrite is really the old one (also safe against a double click).
+  const before = await Organization.findOneAndUpdate(
     { _id: orgId },
     {
       $set: {
@@ -386,8 +420,39 @@ async function createCheckout(
         "razorpay.planId": planId,
       },
     },
-  );
+    { new: false },
+  ).lean();
   orgService.invalidate(orgId);
+  // The old unpaid subscription must not stay payable (it would take money for a subscription we no longer track).
+  const oldPending = before?.razorpay?.pendingSubscriptionId;
+  if (oldPending && oldPending !== sub.id) {
+    rzp
+      .post(
+        `/subscriptions/${oldPending}/cancel`,
+        { cancel_at_cycle_end: 0 },
+        { auth: auth() },
+      )
+      .catch((err) =>
+        logger.warn(
+          "[billing] Could not cancel the previous pending subscription",
+          { oldPending, error: err.response?.data?.error || err.message },
+        ),
+      );
+  }
+
+  // await Organization.updateOne(
+  //   { _id: orgId },
+  //   {
+  //     $set: {
+  //       pendingPlan: plan.code,
+  //       pendingCycle: cycle,
+  //       pendingCheckout: { quote: q, couponId: coupon?._id || null },
+  //       "razorpay.pendingSubscriptionId": sub.id,
+  //       "razorpay.planId": planId,
+  //     },
+  //   },
+  // );
+  // orgService.invalidate(orgId);
 
   return {
     mode: "subscription",
@@ -420,6 +485,7 @@ function pricingFields(q, coupon) {
     taxRate: q.taxRate,
     subtotal: q.subtotal,
     taxAmount: q.taxAmount,
+    ...(q.taxMode ? { taxMode: q.taxMode } : {}), // AE only
     ...(q.offer || coupon
       ? {
           pricing: {
@@ -434,6 +500,38 @@ function pricingFields(q, coupon) {
         }
       : {}),
   };
+}
+
+/**
+ * Renewal charge: the plan amount was fixed at checkout, so reuse the tax of the earlier paid
+ * invoice of this subscription (stored snapshot), never today's env. {} = unknown (old data) →
+ * invoiceService computes it as before.
+ */
+async function renewalTaxFields(subscriptionId, payment) {
+  try {
+    const prev = await Invoice.findOne({
+      razorpaySubscriptionId: subscriptionId,
+      status: "paid",
+      taxRate: { $ne: null },
+    })
+      .sort({ paidAt: -1 })
+      .select("taxRate taxMode")
+      .lean();
+    if (!prev) return {};
+    const amount =
+      (payment.amount || 0) / (pricing.MINOR_UNIT[payment.currency] || 100);
+    return {
+      ...invoiceService.taxBreakup(amount, payment.currency || "INR", {
+        taxRate: prev.taxRate,
+      }),
+      ...(prev.taxMode ? { taxMode: prev.taxMode } : {}),
+    };
+  } catch (err) {
+    logger.warn("[billing] could not read earlier tax snapshot", {
+      error: err.message,
+    });
+    return {};
+  }
 }
 
 /** Counts the coupon use of a PAID invoice (idempotent). */
@@ -539,20 +637,48 @@ async function createPlanOrder(
   };
 }
 
+/**
+ * Crash safety: an order marked paid but never fully applied (server died after the claim).
+ * Only rows claimed by this code qualify (applyState "claimed"). 60s lease = do not race a
+ * run still in progress; 24h cap = Razorpay's webhook retry window, so an old order can
+ * never override a newer plan.
+ */
+async function reclaimStuck(invoiceId) {
+  const now = Date.now();
+  return Invoice.findOneAndUpdate(
+    {
+      _id: invoiceId,
+      status: "paid",
+      applyState: "claimed",
+      applyAt: {
+        $lt: new Date(now - 60 * 1000),
+        $gt: new Date(now - 24 * 3600 * 1000),
+      },
+    },
+    { $set: { applyAt: new Date(now) } },
+    { new: true },
+  );
+}
+
 /** Activates a paid plan order (idempotent: webhook + browser may both report it). */
-async function applyPlanOrder(orgId, invoice, paymentId) {
-  const claimed = await Invoice.findOneAndUpdate(
-    { _id: invoice._id, status: "pending" },
+async function applyPlanOrder(orgId, invoice, paymentId, paidAt) {
+  let claimed = await Invoice.findOneAndUpdate(
+    { _id: invoice._id, status: { $in: ["pending", "failed"] } },
     {
       $set: {
         status: "paid",
         razorpayPaymentId: paymentId,
-        paidAt: new Date(),
+        paidAt: paidAt || new Date(),
+        applyState: "claimed",
+        applyAt: new Date(),
       },
     },
     { new: true },
   );
+  // Not claimable: a crashed run may have left it paid-but-not-applied → take it over.
+  if (!claimed) claimed = await reclaimStuck(invoice._id);
   if (!claimed) return false;
+
   const org = await Organization.findById(orgId).lean();
   const cycle = invoice.billingCycle === "annual" ? "annual" : "monthly";
   // Renewing the same plan early extends from the current period end.
@@ -563,19 +689,41 @@ async function applyPlanOrder(orgId, invoice, paymentId) {
     new Date(org.currentPeriodEnd) > new Date()
       ? new Date(org.currentPeriodEnd)
       : new Date();
-  const periodEnd = periodEndFrom(cycle, from);
+
+  // Recovery run: reuse the dates the crashed run saved, so the period is never extended twice.
+  const saved = Boolean(claimed.periodEnd && claimed.periodStart);
+  const periodEnd = saved
+    ? new Date(claimed.periodEnd)
+    : periodEndFrom(cycle, from);
+  // Dates are saved BEFORE activating: a crash after this point retries with the same dates.
+  if (!saved)
+    await Invoice.updateOne(
+      { _id: invoice._id },
+      { $set: { periodStart: from, periodEnd } },
+    );
   await activate(orgId, { plan: invoice.plan, cycle, periodEnd });
   await Organization.updateOne(
     { _id: orgId },
     { $set: { "razorpay.mode": "order" } },
   );
-  await Invoice.updateOne(
-    { _id: invoice._id },
-    { $set: { periodStart: from, periodEnd } },
-  );
   orgService.invalidate(orgId);
+  // const periodEnd = periodEndFrom(cycle, from);
+  // await activate(orgId, { plan: invoice.plan, cycle, periodEnd });
+  // await Organization.updateOne(
+  //   { _id: orgId },
+  //   { $set: { "razorpay.mode": "order" } },
+  // );
+  // await Invoice.updateOne(
+  //   { _id: invoice._id },
+  //   { $set: { periodStart: from, periodEnd } },
+  // );
+  // orgService.invalidate(orgId);
   await redeemCouponOf(orgId, invoice, invoice.razorpayOrderId); // counted only now, after the payment
   await invoicePaid(invoice._id); // invoice number + PDF e-mail (first successful claim only)
+  await Invoice.updateOne(
+    { _id: invoice._id },
+    { $set: { applyState: "done" } },
+  );
   return true;
 }
 
@@ -687,8 +835,8 @@ function addonQuote(org, key, quantity) {
     unitPrice: unit,
     currency,
     amount,
-    total: pricing.withTax(amount, currency),
-    taxRate: pricing.taxRate(currency),
+    total: invoiceService.taxForCharge(amount, currency, org).total,
+    taxRate: invoiceService.taxForCharge(amount, currency, org).taxRate,
     months: rule.months,
   };
 }
@@ -700,6 +848,7 @@ async function createAddonOrder(orgId, { addon, quantity }, user) {
       { code: "BILLING_NOT_CONFIGURED" },
     );
   const org = await Organization.findById(orgId).lean();
+  assertNotScheduledForDeletion(org);
   let q = addonQuote(org, addon, quantity);
   let order;
   const create = (qq) =>
@@ -771,19 +920,23 @@ function verifyOrderSignature(orderId, paymentId, signature) {
 }
 
 /** Applies a paid add-on (idempotent per order). */
-async function grantAddon(orgId, invoice, paymentId) {
-  const claimed = await Invoice.findOneAndUpdate(
-    { _id: invoice._id, status: "pending" },
+async function grantAddon(orgId, invoice, paymentId, paidAt) {
+  let claimed = await Invoice.findOneAndUpdate(
+    { _id: invoice._id, status: { $in: ["pending", "failed"] } },
     {
       $set: {
         status: "paid",
         razorpayPaymentId: paymentId,
-        paidAt: new Date(),
+        paidAt: paidAt || new Date(),
+        applyState: "claimed",
+        applyAt: new Date(),
       },
     },
     { new: true },
   );
-  if (!claimed) return false; // already applied (webhook + client both report success)
+  // Not claimable: a crashed run may have left it paid-but-not-applied → take it over.
+  if (!claimed) claimed = await reclaimStuck(invoice._id);
+  if (!claimed) return false; // already applied (webhook + client both report success) // already applied (webhook + client both report success)
   const key = invoice.addon?.key;
   const qty = invoice.addon?.quantity || 1;
   const rule = ADDON_RULES[key] || {};
@@ -798,8 +951,11 @@ async function grantAddon(orgId, invoice, paymentId) {
       qty,
     );
   } else {
+    // Dedupe by payment id, so a recovery run cannot grant the same payment twice.
     await Organization.updateOne(
-      { _id: orgId },
+      paymentId
+        ? { _id: orgId, addonGrants: { $not: { $elemMatch: { paymentId } } } }
+        : { _id: orgId },
       { $push: { addonGrants: { key, quantity: qty, expiresAt, paymentId } } },
     );
   }
@@ -822,6 +978,10 @@ async function grantAddon(orgId, invoice, paymentId) {
   }
   orgService.invalidate(orgId);
   await invoicePaid(invoice._id); // invoice number + PDF e-mail (first successful claim only)
+  await Invoice.updateOne(
+    { _id: invoice._id },
+    { $set: { applyState: "done" } },
+  );
   return true;
 }
 
@@ -871,6 +1031,14 @@ async function activate(
 ) {
   const org = await Organization.findById(orgId);
   if (!org) return null;
+  // Account deletion requested: never re-activate (payment / webhook / offline all come here).
+  if (org.deletion?.requestedAt) {
+    logger.warn("[billing] activate() ignored: account deletion requested", {
+      orgId: String(orgId),
+      subscriptionId: subscriptionId || null,
+    });
+    return null;
+  }
   const oldSub = org.razorpay?.subscriptionId;
 
   // Never fall back to pendingPlan here: a stale pending plan must not activate a plan.
@@ -922,16 +1090,30 @@ async function activate(
 }
 
 async function recordInvoice(orgId, data) {
-  if (data.razorpayPaymentId) {
-    const exists = await Invoice.findOne({
-      razorpayPaymentId: data.razorpayPaymentId,
-    }).lean();
-    if (exists) return exists;
+  const { razorpayPaymentId: payId, ...rest } = data;
+  // No payment id (offline payment): nothing to dedupe on, same as before.
+  if (typeof payId !== "string" || !payId) {
+    const created = await Invoice.create({ orgId, ...data });
+    if (created.status === "paid") await invoicePaid(created._id);
+    return created;
   }
-  const created = await Invoice.create({ orgId, ...data });
-  // A NEW paid row (subscription charge, offline payment): number it and e-mail it.
-  // A duplicate found above returns early, so nothing is sent twice.
-  if (created.status === "paid") await invoicePaid(created._id);
+  // Atomic upsert keyed by payment id. new:false → returns null only when WE inserted the row.
+  let existed;
+  try {
+    existed = await Invoice.findOneAndUpdate(
+      { razorpayPaymentId: payId },
+      { $setOnInsert: { orgId, ...rest } },
+      { upsert: true, new: false, setDefaultsOnInsert: true },
+    ).lean();
+  } catch (err) {
+    if (err?.code !== 11000) throw err;
+    // Lost a race against a parallel call: the row exists now, so this is a duplicate.
+    existed = await Invoice.findOne({ razorpayPaymentId: payId }).lean();
+  }
+  if (existed) return existed; // duplicate: no number, no e-mail
+  const created = await Invoice.findOne({ razorpayPaymentId: payId });
+  // A NEW paid row (subscription charge): number it and e-mail it (only the inserter gets here).
+  if (created && created.status === "paid") await invoicePaid(created._id);
   return created;
 }
 
@@ -965,6 +1147,11 @@ async function verifyCheckout(
     cycle: org.pendingCycle,
     subscriptionId,
   });
+  if (!updated)
+    throw ApiError.badRequest(
+      "Account deletion is requested for this company, so the plan was not activated. Contact support for a refund.",
+      { code: "ACCOUNT_DELETION_REQUESTED" },
+    );
   const inv = await recordInvoice(orgId, {
     plan: updated.plan,
     billingCycle: updated.billingCycle,
@@ -1040,8 +1227,19 @@ async function handleWebhook(event) {
     if (invoice) {
       if (["payment.captured", "order.paid"].includes(type)) {
         if (invoice.kind === "plan")
-          await applyPlanOrder(invoice.orgId, invoice, payment?.id || null);
-        else await grantAddon(invoice.orgId, invoice, payment?.id || null);
+          await applyPlanOrder(
+            invoice.orgId,
+            invoice,
+            payment?.id || null,
+            razorpayTime(payment),
+          );
+        else
+          await grantAddon(
+            invoice.orgId,
+            invoice,
+            payment?.id || null,
+            razorpayTime(payment),
+          );
       } else if (type === "payment.failed" && invoice.status === "pending") {
         await Invoice.updateOne(
           { _id: invoice._id },
@@ -1071,6 +1269,13 @@ async function handleWebhook(event) {
   switch (type) {
     case "subscription.activated":
     case "subscription.charged": {
+      if (org.deletion?.requestedAt) {
+        logger.warn(
+          `[billing] Ignoring ${type} for org ${org._id}: account deletion requested (check for refund)`,
+          { subscriptionId: sub.id, paymentId: payment?.id || null },
+        );
+        break;
+      }
       const periodEnd = sub.current_end
         ? new Date(sub.current_end * 1000)
         : undefined;
@@ -1116,12 +1321,15 @@ async function handleWebhook(event) {
           description: `${getPlan(updated.plan).name} (${updated.billingCycle})`,
           razorpayPaymentId: payment.id,
           razorpayInvoiceId: payment.invoice_id || null,
+          ...(razorpayTime(payment) ? { paidAt: razorpayTime(payment) } : {}), // FY boundary: real payment time, not webhook time
           razorpaySubscriptionId: sub.id,
           periodStart: sub.current_start
             ? new Date(sub.current_start * 1000)
             : null,
           periodEnd,
-          ...(snap?.quote ? pricingFields(snap.quote, used) : {}),
+          ...(snap?.quote
+            ? pricingFields(snap.quote, used)
+            : await renewalTaxFields(sub.id, payment)),
         });
         await redeemCouponOf(org._id, inv, payment.id);
       }
@@ -1129,6 +1337,12 @@ async function handleWebhook(event) {
     }
     case "subscription.pending":
     case "subscription.halted":
+      if (isCurrent && org.deletion?.requestedAt) {
+        logger.warn(
+          `[billing] Ignoring ${type} for org ${org._id}: account deletion requested`,
+        );
+        break;
+      }
       if (isCurrent) {
         org.status = "past_due";
         await org.save();
@@ -1225,6 +1439,64 @@ async function abandonCheckout(orgId, { orderId, subscriptionId } = {}) {
   return { cleared: false };
 }
 
+/**
+ * Account deletion: cancel the unpaid pending subscription, but ONLY while Razorpay says it is
+ * "created". "authenticated" / "active" ones are left alone (warning logged). Never throws.
+ */
+async function cancelPendingSubscriptionForDeletion(orgId) {
+  const out = { result: "no_pending", subscriptionId: null, error: null };
+  try {
+    const org = await Organization.findById(orgId)
+      .select("razorpay.pendingSubscriptionId")
+      .lean();
+    const subId = org?.razorpay?.pendingSubscriptionId || null;
+    if (!subId) return out;
+    out.subscriptionId = subId;
+    if (!configured()) {
+      out.result = "not_configured";
+      return out;
+    }
+    const { data } = await rzp.get(`/subscriptions/${subId}`, {
+      auth: auth(),
+    });
+    if (data?.status !== "created") {
+      out.result = "left_alone";
+      out.status = data?.status || null;
+      logger.warn(
+        "[billing] Pending subscription NOT cancelled on account deletion (status is not created)",
+        {
+          orgId: String(orgId),
+          subscriptionId: subId,
+          status: data?.status || null,
+        },
+      );
+      return out;
+    }
+    await rzp.post(
+      `/subscriptions/${subId}/cancel`,
+      { cancel_at_cycle_end: 0 },
+      { auth: auth() },
+    );
+    await clearPending(orgId);
+    out.result = "cancelled";
+    return out;
+  } catch (err) {
+    out.result = "failed";
+    out.error = String(
+      err.response?.data?.error?.description || err.message || err,
+    ).slice(0, 300);
+    logger.error(
+      "[billing] Could not cancel the pending subscription on account deletion",
+      {
+        orgId: String(orgId),
+        subscriptionId: out.subscriptionId,
+        error: out.error,
+      },
+    );
+    return out;
+  }
+}
+
 /** Platform admin: record an offline payment (UPI / bank transfer / cheque). */
 async function recordOfflinePayment(
   orgId,
@@ -1243,6 +1515,11 @@ async function recordOfflinePayment(
     periodEnd,
     setupFeePaid: includesSetup || org.razorpay?.setupFeePaid,
   });
+  if (!updated)
+    throw ApiError.badRequest(
+      "Account deletion is requested for this company; payment not activated.",
+      { code: "ACCOUNT_DELETION_REQUESTED" },
+    );
   await recordInvoice(orgId, {
     plan: updated.plan,
     billingCycle: cycle,
@@ -1269,6 +1546,7 @@ module.exports = {
   verifyPlanOrder,
   paymentMode,
   cancel,
+  cancelPendingSubscriptionForDeletion,
   verifyWebhookSignature,
   handleWebhook,
   recordOfflinePayment,

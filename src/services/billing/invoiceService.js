@@ -93,7 +93,13 @@ function taxBreakup(amount, currency = "INR", opts = {}) {
   const noTax =
     cur === "AED" &&
     (opts.taxMode === "none" || opts.taxMode === "reverse_charge");
-  const rate = noTax ? 0 : pricing.taxRate(cur) || 0;
+  // opts.taxRate = stored snapshot rate (renewals): never today's env.
+  const rate =
+    opts.taxRate != null
+      ? Number(opts.taxRate) || 0
+      : noTax
+        ? 0
+        : pricing.taxRate(cur) || 0;
   const totalMinor = Math.round((Number(amount) || 0) * 100);
   let subtotalMinor = totalMinor;
   if (rate > 0) {
@@ -105,6 +111,33 @@ function taxBreakup(amount, currency = "INR", opts = {}) {
     taxRate: rate,
     subtotal: subtotalMinor / 100,
     taxAmount: (totalMinor - subtotalMinor) / 100,
+  };
+}
+
+/**
+ * ONE place for the tax on a charge: the amount we charge AND the invoice tax come from here.
+ * subtotal = price before tax. buyer = org / billedTo (only `taxId` is read).
+ * INR and other currencies: exactly pricing.withTax / pricing.taxRate (unchanged).
+ * AED: AE_TAX_MODE (vat | reverse_charge | none); reverse_charge only if the buyer has a taxId, else vat.
+ */
+function taxForCharge(subtotal, currency, buyer) {
+  const cur = String(currency || "INR").toUpperCase();
+  const mode = resolveTaxMode(cur, buyer); // null unless AED
+  if (mode === "none" || mode === "reverse_charge")
+    return {
+      taxMode: mode,
+      taxRate: 0,
+      subtotal,
+      taxAmount: 0,
+      total: subtotal,
+    };
+  const total = pricing.withTax(subtotal, currency);
+  return {
+    taxMode: mode,
+    taxRate: pricing.taxRate(currency),
+    subtotal,
+    taxAmount: Math.round((total - subtotal) * 100) / 100,
+    total,
   };
 }
 
@@ -238,10 +271,18 @@ async function ensureInvoiceNumber(invoiceId) {
     inv.paidAt || inv.createdAt || new Date(),
     await marketCodeOf(inv),
   );
-  await Invoice.updateOne(
-    { _id: invoiceId },
+  // Guarded: write only while the invoice still has NO number, so a retaken claim can never overwrite one.
+  const res = await Invoice.updateOne(
+    { _id: invoiceId, invoiceNumber: null },
     { $set: { invoiceNumber: taken.number }, $unset: { numberingAt: 1 } },
   );
+  if (!(res.modifiedCount ?? res.nModified)) {
+    // Someone else already numbered it: keep their number (our counter value is a one-off gap).
+    const now = await Invoice.findById(invoiceId)
+      .select("invoiceNumber")
+      .lean();
+    return now?.invoiceNumber || null;
+  }
   return taken.number;
 }
 
@@ -663,6 +704,7 @@ async function numberOlderInvoices(invoices) {
 module.exports = {
   issuer,
   taxBreakup,
+  taxForCharge,
   aeTaxMode,
   resolveTaxMode,
   financialYear,

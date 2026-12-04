@@ -89,6 +89,9 @@ const userSchema = new Schema(
     // Separate session for the PropAI admin panel (super-admins only).
     adminRefreshTokenHash: { type: String, select: false, default: null },
     tokenVersion: { type: Number, default: 0 }, // bumping this invalidates all outstanding refresh tokens
+    // B6: previous refresh hash, valid ~30s after rotation, so two tabs refreshing together don't kill the session.
+    prevRefreshTokenHash: { type: String, select: false, default: null },
+    prevRefreshTokenExpires: { type: Date, select: false, default: null },
 
     // Password reset flow
     resetPasswordTokenHash: { type: String, select: false, default: null },

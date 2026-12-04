@@ -105,9 +105,16 @@ const {
       });
     });
 
-    const metaReady = Boolean(
-      env.metaWhatsapp.accessToken && env.metaWhatsapp.phoneNumberId,
-    );
+    // Strict tenant mode: no tenant context at startup -> reading platform creds throws.
+    // Then skip the platform sender check (do not break the catch-up sweep below).
+    let metaReady = false;
+    try {
+      metaReady = Boolean(
+        env.metaWhatsapp.accessToken && env.metaWhatsapp.phoneNumberId,
+      );
+    } catch (_) {
+      metaReady = false;
+    }
 
     if (!metaReady) {
       logger.warn(

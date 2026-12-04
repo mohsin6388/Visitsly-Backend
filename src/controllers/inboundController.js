@@ -10,6 +10,7 @@ const {
 } = require("../services/leads/leadCapture");
 const metaLeadAds = require("../services/leads/metaLeadAds");
 const logger = require("../utils/logger");
+const { safeEqual } = require("../utils/safeCompare"); // B6
 
 /**
  * PUBLIC lead-capture endpoints. The company's secret capture key in the URL
@@ -156,7 +157,11 @@ const googleAds = asyncHandler(async (req, res) => {
 const metaLeadsVerify = (req, res) => {
   const mode = req.query["hub.mode"];
   const token = req.query["hub.verify_token"];
-  if (mode === "subscribe" && token && token === env.platformMeta.verifyToken)
+  if (
+    mode === "subscribe" &&
+    token &&
+    safeEqual(token, env.platformMeta.verifyToken)
+  )
     return res.status(200).send(req.query["hub.challenge"]);
   return res.sendStatus(403);
 };

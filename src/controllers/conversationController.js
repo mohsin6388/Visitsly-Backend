@@ -384,10 +384,23 @@ function sendError(err) {
 
 /**
  * POST /api/conversations/:id/messages
- * Broker sends a message by hand. Does NOT change conversation.status.
+ * Broker sends a message by hand. Sets conversation.status to "manual" (AI stops replying), unless the chat is closed.
  */
 const sendManualReply = asyncHandler(async (req, res) => {
   const { ownerId, conversation } = await loadForSend(req);
+  // Customer ne opt-out kiya hai: sirf owner explicit force:true se bhej sakta hai (agent nahi).
+  if (conversation.optedOut || conversation.leadId.optedOut) {
+    const forced =
+      (req.body.force === true || req.body.force === "true") &&
+      !agentScope.isAgent(req);
+    if (!forced) {
+      return new ApiResponse(
+        409,
+        { code: "LEAD_OPTED_OUT" },
+        "This customer has opted out (said STOP). Message not sent. Only the account owner can override with force: true.",
+      ).send(res);
+    }
+  }
   const text = String(req.body.text || "").trim();
   let messageId;
   try {
@@ -410,6 +423,11 @@ const sendManualReply = asyncHandler(async (req, res) => {
     whatsappMessageId: messageId || null,
     ownerId,
   });
+  // Manual reply ke baad AI parallel me jawab na de: chat ko manual karo (closed chat ko nahi chhedte).
+  await Conversation.updateOne(
+    { _id: conversation._id, status: { $ne: "closed" } },
+    { $set: { status: "manual" } },
+  ).catch(() => {});
   return new ApiResponse(201, { message }, "Message sent").send(res);
 });
 

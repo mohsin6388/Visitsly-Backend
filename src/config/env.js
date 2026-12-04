@@ -216,11 +216,30 @@ const env = {
  * client) the plain env values are returned.
  */
 const platformMeta = env.metaWhatsapp;
+// Strict mode (STRICT_TENANT_CONTEXT=true): SaaS + no tenant context -> reading the
+// platform WhatsApp token/number throws instead of silently using them.
+const noTenantMeta = { ...platformMeta };
+for (const key of ["accessToken", "phoneNumberId", "businessAccountId"]) {
+  Object.defineProperty(noTenantMeta, key, {
+    enumerable: false,
+    get() {
+      const err = new Error(
+        `No tenant context: refusing to read platform WhatsApp "${key}" in SaaS mode`,
+      );
+      err.code = "TENANT_CONTEXT_MISSING";
+      throw err;
+    },
+  });
+}
 Object.defineProperty(env, "metaWhatsapp", {
   enumerable: true,
   get() {
     const org = tenantContext.getOrg();
-    if (!org || !env.saas.enabled) return platformMeta;
+    if (!env.saas.enabled) return platformMeta;
+    if (!org)
+      return process.env.STRICT_TENANT_CONTEXT === "true"
+        ? noTenantMeta
+        : platformMeta;
     const wa = org.whatsapp || {};
     // Multi-number plans: a chat / campaign may pin one of the extra numbers.
     const override = tenantContext.numberOverride();

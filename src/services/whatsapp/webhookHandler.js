@@ -65,9 +65,16 @@ async function findLeadByPhone(digits) {
   const ownerId = tenantContext.ownerId();
   const scope = ownerId ? { ownerId } : {};
 
+  // Dubai company: older leads may be saved as 05x… / 5x… — also look for those exact forms.
+  const aeVariants =
+    String(tenantContext.getOrg()?.country || "")
+      .trim()
+      .toUpperCase() === "AE"
+      ? require("../../utils/phone").phoneVariants(digits).slice(1)
+      : [];
   let lead = await Lead.findOne({
     ...scope,
-    phone: { $in: [digits, `+${digits}`] },
+    phone: { $in: [digits, `+${digits}`, ...aeVariants] },
   });
   if (lead) return lead;
 
@@ -209,6 +216,28 @@ async function createLeadForUnknownSender(phone, contactName) {
   emitToUser(owner._id, "notification:new", { leadId: lead._id });
   emitToUser(owner._id, "lead:new", { lead });
 
+  // Contacts limit: lead aur message save hote hain (paid inbound), par limit paar ho to owner ko batao.
+  // Check insert ke BAAD count par hai, isliye ek saath aaye leads me se koi limit se bach ke nahi nikalta.
+  try {
+    if (routedOrg) {
+      const { checkLimit } = require("../saas/subscription");
+      const count = await Lead.countDocuments({ ownerId: owner._id });
+      const lim = checkLimit(routedOrg, "contacts", count - 1, 1);
+      if (!lim.ok) {
+        await Notification.create({
+          userId: owner._id,
+          type: "plan_limit",
+          title: "Contacts limit exceeded",
+          body: "A new WhatsApp contact was saved, but your plan's contacts limit is exceeded. Upgrade your plan.",
+          link: "/billing",
+        });
+        emitToUser(owner._id, "notification:new", {});
+      }
+    }
+  } catch {
+    /* best effort */
+  }
+
   return { lead, conversation };
 }
 
@@ -329,6 +358,10 @@ function parseInbound(msg) {
 // Arabic me \b kaam nahi karta, isliye (?![\u0600-\u06FF]) use hua hai. Verify with local counsel.
 const OPT_OUT_RE =
   /^\s*(?:(stop|unsubscribe|block|band karo|band kro|message mat (karo|bhejo|kro)|mat bhejo|don'?t (message|msg|text)|remove me|do not (contact|message))\b|(?:توقف|[إا]يقاف|[إا]لغاء\s+الاشتراك|لا\s+(?:ترسل|تراسلني|تتصل)|بند\s+[کك]ر(?:و|[يی]ں|دو)|ان\s?سبسکرائب|ان\s?سبسكرايب|م[يی]سج\s+(?:مت|نہ)\s+بھ[يی]ج(?:و|[يی]ں))(?![\u0600-\u06FF]))/i;
+// Chhote message (max 40 char) me stop/unsubscribe ya Arabic/Urdu term kahin bhi (whole word) ho to opt-out.
+// Purana OPT_OUT_RE jaisa tha waisa hi hai (message ki shuruaat wala), isliye India ka purana behavior nahi tootega.
+const OPT_OUT_SHORT_RE =
+  /\b(?:stop|unsubscribe)\b|(?<![\u0600-\u06FF])(?:توقف|[إا]يقاف|[إا]لغاء\s+الاشتراك|لا\s+(?:ترسل|تراسلني|تتصل)|بند\s+[کك]ر(?:و|[يی]ں|دو)|ان\s?سبسکرائب|ان\s?سبسكرايب|م[يی]سج\s+(?:مت|نہ)\s+بھ[يی]ج(?:و|[يی]ں))(?![\u0600-\u06FF])/i;
 const DECLINE_RE =
   /\b(not interested|no interest|interest nahi|nahi chahiye|nhi chahiye|nahin chahiye|no thanks|no thank you|abhi nahi|abhi nhi|zarurat nahi|zaroorat nahi|need nahi|not now|not looking)\b/i;
 
@@ -444,7 +477,11 @@ async function handleInboundMessage(waMessage, contact) {
   const body = String(
     parsed.type === "text" || parsed.type === "interactive" ? parsed.text : "",
   );
-  if (body && OPT_OUT_RE.test(body)) {
+  if (
+    body &&
+    (OPT_OUT_RE.test(body) ||
+      (body.length <= 40 && OPT_OUT_SHORT_RE.test(body)))
+  ) {
     conversation.optedOut = true;
     conversation.optedOutAt = new Date();
     conversation.status = "paused";
@@ -457,7 +494,7 @@ async function handleInboundMessage(waMessage, contact) {
   } else if (
     conversation.optedOut &&
     body &&
-    /^\s*(start|hi|hello|hey|namaste)\b/i.test(body)
+    /^\s*start\s*[.!]*\s*$/i.test(body)
   ) {
     // Customer came back on their own — they may be messaged again.
     conversation.optedOut = false;

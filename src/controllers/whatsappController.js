@@ -1,8 +1,8 @@
 const asyncHandler = require("../utils/asyncHandler");
-const WhatsAppTemplateAsset = require('../models/WhatsAppTemplateAsset');
-const Organization = require('../models/Organization');
-const tenantContext = require('../context/tenantContext');
-const orgService = require('../services/saas/orgService');
+const WhatsAppTemplateAsset = require("../models/WhatsAppTemplateAsset");
+const Organization = require("../models/Organization");
+const tenantContext = require("../context/tenantContext");
+const orgService = require("../services/saas/orgService");
 const ApiError = require("../utils/ApiError");
 const ApiResponse = require("../utils/ApiResponse");
 const env = require("../config/env");
@@ -12,6 +12,7 @@ const settingsService = require("../services/settings/settingsService");
 const logger = require("../utils/logger");
 const openingTemplateService = require("../services/whatsapp/openingTemplateService");
 const axios = require("axios");
+const { safeEqual } = require("../utils/safeCompare"); // B6
 
 /**
  * GET /api/whatsapp/webhook
@@ -41,7 +42,7 @@ const verifyWebhook = asyncHandler(async (req, res) => {
   if (
     mode === "subscribe" &&
     configuredToken &&
-    token === configuredToken &&
+    safeEqual(token, configuredToken) &&
     challenge
   ) {
     logger.info("[whatsapp] Webhook verification succeeded");
@@ -111,24 +112,44 @@ const verifyWebhook = asyncHandler(async (req, res) => {
  */
 async function recordWebhookHealth(payload) {
   const entries = Array.isArray(payload?.entry) ? payload.entry : [];
-  const wabaIds = [...new Set(entries.map((entry) => String(entry?.id || '').trim()).filter(Boolean))];
+  const wabaIds = [
+    ...new Set(
+      entries.map((entry) => String(entry?.id || "").trim()).filter(Boolean),
+    ),
+  ];
   if (!wabaIds.length) return;
   const now = new Date();
-  const set = { 'whatsapp.webhookLastReceivedAt': now };
-  const hasMessage = entries.some((entry) => (entry.changes || []).some((change) => Array.isArray(change?.value?.messages) && change.value.messages.length > 0));
-  if (hasMessage) set['whatsapp.webhookLastMessageAt'] = now;
-  const filter = { $or: [{ 'whatsapp.businessAccountId': { $in: wabaIds } }, { 'extraNumbers.businessAccountId': { $in: wabaIds } }] };
-  const affected = await Organization.find(filter).select('_id').lean();
+  const set = { "whatsapp.webhookLastReceivedAt": now };
+  const hasMessage = entries.some((entry) =>
+    (entry.changes || []).some(
+      (change) =>
+        Array.isArray(change?.value?.messages) &&
+        change.value.messages.length > 0,
+    ),
+  );
+  if (hasMessage) set["whatsapp.webhookLastMessageAt"] = now;
+  const filter = {
+    $or: [
+      { "whatsapp.businessAccountId": { $in: wabaIds } },
+      { "extraNumbers.businessAccountId": { $in: wabaIds } },
+    ],
+  };
+  const affected = await Organization.find(filter).select("_id").lean();
   if (!affected.length) return;
   await Organization.updateMany(filter, { $set: set });
   // Per-number heartbeat for extra numbers (used by that number's setup checklist).
   const extraIds = new Set();
-  for (const entry of entries) for (const change of entry.changes || []) {
-    const pid = change?.value?.metadata?.phone_number_id;
-    if (pid) extraIds.add(String(pid));
-  }
+  for (const entry of entries)
+    for (const change of entry.changes || []) {
+      const pid = change?.value?.metadata?.phone_number_id;
+      if (pid) extraIds.add(String(pid));
+    }
   for (const pid of extraIds) {
-    await Organization.updateOne({ 'extraNumbers.phoneNumberId': pid }, { $set: { 'extraNumbers.$[n].webhookLastReceivedAt': now } }, { arrayFilters: [{ 'n.phoneNumberId': pid }] }).catch(() => {});
+    await Organization.updateOne(
+      { "extraNumbers.phoneNumberId": pid },
+      { $set: { "extraNumbers.$[n].webhookLastReceivedAt": now } },
+      { arrayFilters: [{ "n.phoneNumberId": pid }] },
+    ).catch(() => {});
   }
   affected.forEach((org) => orgService.invalidate(org._id));
 }
@@ -140,7 +161,11 @@ const receiveWebhook = asyncHandler(async (req, res) => {
   // expected webhook response time.
   res.status(200).json({ ok: true });
 
-  recordWebhookHealth(req.body).catch((err) => logger.warn("[whatsapp] Could not update webhook heartbeat", { error: err.message }));
+  recordWebhookHealth(req.body).catch((err) =>
+    logger.warn("[whatsapp] Could not update webhook heartbeat", {
+      error: err.message,
+    }),
+  );
   handleWebhook(req.body).catch((err) =>
     logger.error("[whatsapp] Unhandled webhook processing error", {
       error: err.message,
@@ -165,7 +190,7 @@ const receiveForwardedWebhook = asyncHandler(async (req, res) => {
 
   const supplied = req.get("X-PropAI-Webhook-Secret");
 
-  if (!supplied || supplied !== env.metaWhatsapp.forwardSecret) {
+  if (!supplied || !safeEqual(supplied, env.metaWhatsapp.forwardSecret)) {
     return res.sendStatus(401);
   }
 
@@ -173,7 +198,11 @@ const receiveForwardedWebhook = asyncHandler(async (req, res) => {
 
   res.status(200).json({ ok: true });
 
-  recordWebhookHealth(req.body).catch((err) => logger.warn("[whatsapp] Could not update forwarded webhook heartbeat", { error: err.message }));
+  recordWebhookHealth(req.body).catch((err) =>
+    logger.warn("[whatsapp] Could not update forwarded webhook heartbeat", {
+      error: err.message,
+    }),
+  );
   handleWebhook(req.body).catch((err) =>
     logger.error("[whatsapp] Unhandled forwarded webhook processing error", {
       error: err.message,
@@ -235,74 +264,138 @@ const sendTestTemplate = asyncHandler(async (req, res) => {
     headerMediaUrl,
   } = req.body || {};
 
-  if (!phone) throw ApiError.badRequest("Test recipient phone number is required");
-  const phoneDigits = String(phone).replace(/\D/g, '');
+  if (!phone)
+    throw ApiError.badRequest("Test recipient phone number is required");
+  const phoneDigits = String(phone).replace(/\D/g, "");
   if (phoneDigits.length < 7 || phoneDigits.length > 15) {
-    throw ApiError.badRequest("Enter a valid international phone number, including country code.");
+    throw ApiError.badRequest(
+      "Enter a valid international phone number, including country code.",
+    );
   }
   if (confirmRecipient !== true) {
-    throw ApiError.badRequest("Confirm that this is your own number or a recipient who has agreed to receive this test message.");
+    throw ApiError.badRequest(
+      "Confirm that this is your own number or a recipient who has agreed to receive this test message.",
+    );
   }
 
   const settings = await settingsService.getOrCreateSettings();
   if (settings.whatsappDisconnected) {
-    throw ApiError.badRequest("WhatsApp messaging is paused for this workspace. Resume messaging before sending a test.");
+    throw ApiError.badRequest(
+      "WhatsApp messaging is paused for this workspace. Resume messaging before sending a test.",
+    );
   }
 
   const orgWa = tenantContext.getOrg()?.whatsapp || {};
-  const fallbackName = orgWa.openingTemplateName || settings.openingTemplate?.name;
-  const fallbackLanguage = orgWa.openingTemplateLanguage || settings.openingTemplate?.language;
-  const templateName = String(requestedTemplateName || fallbackName || '').trim();
-  const templateLanguage = String(requestedLanguage || fallbackLanguage || 'en_US').trim();
-  if (!templateName) throw ApiError.badRequest("No approved WhatsApp template is configured. Select an approved template first.");
+  const fallbackName =
+    orgWa.openingTemplateName || settings.openingTemplate?.name;
+  const fallbackLanguage =
+    orgWa.openingTemplateLanguage || settings.openingTemplate?.language;
+  const templateName = String(
+    requestedTemplateName || fallbackName || "",
+  ).trim();
+  const templateLanguage = String(
+    requestedLanguage || fallbackLanguage || "en_US",
+  ).trim();
+  if (!templateName)
+    throw ApiError.badRequest(
+      "No approved WhatsApp template is configured. Select an approved template first.",
+    );
 
   const templates = await fetchMetaTemplates();
-  const template = templates.find((item) => item.name === templateName && item.language === templateLanguage && String(item.status).toUpperCase() === 'APPROVED');
-  if (!template) throw ApiError.badRequest("This template is not approved for the connected WhatsApp Business Account. Refresh the template list and try again.");
+  const template = templates.find(
+    (item) =>
+      item.name === templateName &&
+      item.language === templateLanguage &&
+      String(item.status).toUpperCase() === "APPROVED",
+  );
+  if (!template)
+    throw ApiError.badRequest(
+      "This template is not approved for the connected WhatsApp Business Account. Refresh the template list and try again.",
+    );
 
-  if (!Array.isArray(headerSampleValues) || headerSampleValues.length > 20 || !Array.isArray(bodySampleValues) || bodySampleValues.length > 20) {
-    throw ApiError.badRequest("Template test accepts up to 20 sample values per component.");
+  if (
+    !Array.isArray(headerSampleValues) ||
+    headerSampleValues.length > 20 ||
+    !Array.isArray(bodySampleValues) ||
+    bodySampleValues.length > 20
+  ) {
+    throw ApiError.badRequest(
+      "Template test accepts up to 20 sample values per component.",
+    );
   }
-  if ([...headerSampleValues, ...bodySampleValues].some((value) => String(value ?? '').length > 1024)) {
-    throw ApiError.badRequest("Each template sample value must be 1,024 characters or fewer.");
+  if (
+    [...headerSampleValues, ...bodySampleValues].some(
+      (value) => String(value ?? "").length > 1024,
+    )
+  ) {
+    throw ApiError.badRequest(
+      "Each template sample value must be 1,024 characters or fewer.",
+    );
   }
 
   const components = [];
   const supplied = {
-    HEADER: Array.isArray(headerSampleValues) ? headerSampleValues.map((v) => String(v ?? '').trim()) : [],
-    BODY: Array.isArray(bodySampleValues) ? bodySampleValues.map((v) => String(v ?? '').trim()) : [],
+    HEADER: Array.isArray(headerSampleValues)
+      ? headerSampleValues.map((v) => String(v ?? "").trim())
+      : [],
+    BODY: Array.isArray(bodySampleValues)
+      ? bodySampleValues.map((v) => String(v ?? "").trim())
+      : [],
   };
   for (const component of template.components || []) {
-    const type = String(component.type || '').toUpperCase();
-    if (!['HEADER', 'BODY'].includes(type)) continue;
-    const format = String(component.format || '').toUpperCase();
-    if (type === 'HEADER' && format && format !== 'TEXT') {
+    const type = String(component.type || "").toUpperCase();
+    if (!["HEADER", "BODY"].includes(type)) continue;
+    const format = String(component.format || "").toUpperCase();
+    if (type === "HEADER" && format && format !== "TEXT") {
       // Media header (image / video / document): use the URL given, else the
       // image saved with the template, else Meta's own sample file.
-      if (!['IMAGE', 'VIDEO', 'DOCUMENT'].includes(format)) {
-        throw ApiError.badRequest("This template's header type can't be sent as a test. Choose another template.");
+      if (!["IMAGE", "VIDEO", "DOCUMENT"].includes(format)) {
+        throw ApiError.badRequest(
+          "This template's header type can't be sent as a test. Choose another template.",
+        );
       }
-      let link = String(headerMediaUrl || '').trim();
+      let link = String(headerMediaUrl || "").trim();
       if (!link) {
-        const asset = await WhatsAppTemplateAsset.findOne({ ownerId: req.user.id, name: templateName, language: templateLanguage }).lean();
-        link = asset?.imageUrl || component.example?.header_handle?.[0] || '';
+        const asset = await WhatsAppTemplateAsset.findOne({
+          ownerId: req.user.id,
+          name: templateName,
+          language: templateLanguage,
+        }).lean();
+        link = asset?.imageUrl || component.example?.header_handle?.[0] || "";
       }
       if (!/^https:\/\//i.test(link)) {
-        throw ApiError.badRequest(`This template has a ${format.toLowerCase()} header. Add a public HTTPS ${format.toLowerCase()} link to send the test.`);
+        throw ApiError.badRequest(
+          `This template has a ${format.toLowerCase()} header. Add a public HTTPS ${format.toLowerCase()} link to send the test.`,
+        );
       }
       const key = format.toLowerCase();
-      components.push({ type: 'header', parameters: [{ type: key, [key]: { link } }] });
+      components.push({
+        type: "header",
+        parameters: [{ type: key, [key]: { link } }],
+      });
       continue;
     }
-    const text = String(component.text || '');
-    const indexes = [...new Set([...text.matchAll(/\{\{(\d+)\}\}/g)].map((match) => Number(match[1])))].sort((a, b) => a - b);
+    const text = String(component.text || "");
+    const indexes = [
+      ...new Set(
+        [...text.matchAll(/\{\{(\d+)\}\}/g)].map((match) => Number(match[1])),
+      ),
+    ].sort((a, b) => a - b);
     if (!indexes.length) continue;
     const values = supplied[type];
     const required = Math.max(...indexes);
-    if (values.length < required || indexes.some((index) => !values[index - 1])) {
-      throw ApiError.badRequest(`Template ${type.toLowerCase()} needs ${required} non-empty sample value(s).`);
+    if (
+      values.length < required ||
+      indexes.some((index) => !values[index - 1])
+    ) {
+      throw ApiError.badRequest(
+        `Template ${type.toLowerCase()} needs ${required} non-empty sample value(s).`,
+      );
     }
-    const parameters = indexes.map((index) => ({ type: 'text', text: values[index - 1] }));
+    const parameters = indexes.map((index) => ({
+      type: "text",
+      text: values[index - 1],
+    }));
     components.push({ type: type.toLowerCase(), parameters });
   }
 
@@ -319,17 +412,34 @@ const sendTestTemplate = asyncHandler(async (req, res) => {
   const org = tenantContext.getOrg();
   if (messageId && org?._id) {
     try {
-      await Organization.updateOne({ _id: org._id }, { $set: { 'onboarding.firstMessageDone': true } });
+      await Organization.updateOne(
+        { _id: org._id },
+        { $set: { "onboarding.firstMessageDone": true } },
+      );
       orgService.invalidate(org._id);
     } catch (milestoneError) {
       // A persistence hiccup must not turn a Meta-accepted send into a reported
       // send failure; the customer should not accidentally send a duplicate.
-      logger.error('[whatsapp] Test message accepted but onboarding milestone did not persist', {
-        organizationId: String(org._id), messageId, error: milestoneError.message,
-      });
+      logger.error(
+        "[whatsapp] Test message accepted but onboarding milestone did not persist",
+        {
+          organizationId: String(org._id),
+          messageId,
+          error: milestoneError.message,
+        },
+      );
     }
   }
-  return new ApiResponse(200, { messageId, templateName, languageCode: templateLanguage, acceptedByMeta: true }, "Meta accepted the test message. Delivery status will arrive through the webhook.").send(res);
+  return new ApiResponse(
+    200,
+    {
+      messageId,
+      templateName,
+      languageCode: templateLanguage,
+      acceptedByMeta: true,
+    },
+    "Meta accepted the test message. Delivery status will arrive through the webhook.",
+  ).send(res);
 });
 
 /**
@@ -350,22 +460,35 @@ const diagnostics = asyncHandler(async (req, res) => {
 
   try {
     const result = await metaWhatsappClient.verifyConfiguration();
-    let webhookSubscription = { status: 'unknown', subscribed: null, message: 'Subscription state could not be checked.' };
+    let webhookSubscription = {
+      status: "unknown",
+      subscribed: null,
+      message: "Subscription state could not be checked.",
+    };
     try {
       const subscriptions = await metaWhatsappClient.getWabaSubscriptions();
       const rows = Array.isArray(subscriptions?.data) ? subscriptions.data : [];
-      const currentAppId = String(env.metaWhatsapp.appId || '');
+      const currentAppId = String(env.metaWhatsapp.appId || "");
       const isSubscribed = rows.some((row) => {
         const app = row?.whatsapp_business_api_data || row;
-        return currentAppId && String(app?.id || row?.id || '') === currentAppId;
+        return (
+          currentAppId && String(app?.id || row?.id || "") === currentAppId
+        );
       });
       webhookSubscription = {
-        status: isSubscribed ? 'subscribed' : 'not_subscribed',
+        status: isSubscribed ? "subscribed" : "not_subscribed",
         subscribed: isSubscribed,
-        message: isSubscribed ? 'Meta app subscription is active for this WhatsApp Business Account.' : 'Meta app is not listed as subscribed to this WhatsApp Business Account.',
+        message: isSubscribed
+          ? "Meta app subscription is active for this WhatsApp Business Account."
+          : "Meta app is not listed as subscribed to this WhatsApp Business Account.",
       };
     } catch (subscriptionErr) {
-      webhookSubscription = { status: 'unknown', subscribed: null, message: subscriptionErr.message || 'Could not check Meta subscription.' };
+      webhookSubscription = {
+        status: "unknown",
+        subscribed: null,
+        message:
+          subscriptionErr.message || "Could not check Meta subscription.",
+      };
     }
     const org = tenantContext.getOrg();
 
@@ -453,7 +576,7 @@ const getStatus = asyncHandler(async (req, res) => {
     qualityRating,
     openingTemplateConfigured: Boolean(
       tenantContext.getOrg()?.whatsapp?.openingTemplateName ||
-        settings.openingTemplate?.name,
+      settings.openingTemplate?.name,
     ),
     openingTemplateName:
       tenantContext.getOrg()?.whatsapp?.openingTemplateName ||
@@ -464,8 +587,10 @@ const getStatus = asyncHandler(async (req, res) => {
       settings.openingTemplate?.language ||
       null,
     disconnected: settings.whatsappDisconnected,
-    webhookLastReceivedAt: tenantContext.getOrg()?.whatsapp?.webhookLastReceivedAt || null,
-    webhookLastMessageAt: tenantContext.getOrg()?.whatsapp?.webhookLastMessageAt || null,
+    webhookLastReceivedAt:
+      tenantContext.getOrg()?.whatsapp?.webhookLastReceivedAt || null,
+    webhookLastMessageAt:
+      tenantContext.getOrg()?.whatsapp?.webhookLastMessageAt || null,
   }).send(res);
 });
 
@@ -487,15 +612,31 @@ const disconnect = asyncHandler(async (req, res) => {
  * POST /api/whatsapp/repair-subscription — re-subscribe the current tenant's WABA.
  */
 const repairSubscription = asyncHandler(async (req, res) => {
-  if (!env.metaWhatsapp.accessToken || !env.metaWhatsapp.phoneNumberId || !env.metaWhatsapp.businessAccountId) {
-    throw ApiError.badRequest('Connect a WhatsApp Business number before repairing its webhook subscription.');
+  if (
+    !env.metaWhatsapp.accessToken ||
+    !env.metaWhatsapp.phoneNumberId ||
+    !env.metaWhatsapp.businessAccountId
+  ) {
+    throw ApiError.badRequest(
+      "Connect a WhatsApp Business number before repairing its webhook subscription.",
+    );
   }
   try {
     await metaWhatsappClient.ensureWabaSubscription();
-    return new ApiResponse(200, { repaired: true }, 'Meta app re-subscribed to this WhatsApp Business Account.').send(res);
+    return new ApiResponse(
+      200,
+      { repaired: true },
+      "Meta app re-subscribed to this WhatsApp Business Account.",
+    ).send(res);
   } catch (err) {
     const metaError = err.metaError || err.response?.data?.error;
-    throw new ApiError(502, metaError?.message || err.message || 'Could not repair Meta webhook subscription. Reconnect with Facebook and retry.', { code: err.code || 'WEBHOOK_SUBSCRIPTION_REPAIR_FAILED' });
+    throw new ApiError(
+      502,
+      metaError?.message ||
+        err.message ||
+        "Could not repair Meta webhook subscription. Reconnect with Facebook and retry.",
+      { code: err.code || "WEBHOOK_SUBSCRIPTION_REPAIR_FAILED" },
+    );
   }
 });
 
@@ -515,56 +656,118 @@ async function fetchMetaTemplates() {
   try {
     return await openingTemplateService.getTemplates({ force: true });
   } catch (err) {
-    if (err.code === 'WHATSAPP_NOT_CONNECTED' || err.code === 'TENANT_CONTEXT_MISSING') {
+    if (
+      err.code === "WHATSAPP_NOT_CONNECTED" ||
+      err.code === "TENANT_CONTEXT_MISSING"
+    ) {
       throw ApiError.badRequest(err.message, { code: err.code });
     }
     throw err;
   }
 }
 
-
 async function addTemplateAssets(templates, ownerId) {
   const assets = await WhatsAppTemplateAsset.find({ ownerId }).lean();
-  const byKey = new Map(assets.map((asset) => [`${asset.name}::${asset.language}`, asset]));
+  const byKey = new Map(
+    assets.map((asset) => [`${asset.name}::${asset.language}`, asset]),
+  );
   return templates.map((template) => {
     const asset = byKey.get(`${template.name}::${template.language}`);
-    return { ...template, imageUrl: asset?.imageUrl || '', bodyText: asset?.bodyText || ((template.components || []).find((part) => String(part.type).toUpperCase() === 'BODY')?.text || '') };
+    return {
+      ...template,
+      imageUrl: asset?.imageUrl || "",
+      bodyText:
+        asset?.bodyText ||
+        (template.components || []).find(
+          (part) => String(part.type).toUpperCase() === "BODY",
+        )?.text ||
+        "",
+    };
   });
 }
 
 async function uploadTemplateImageToMeta(imageUrl) {
-  if (!env.metaWhatsapp.appId) throw ApiError.badRequest('Image-header templates need META_APP_ID configured on the server.');
+  if (!env.metaWhatsapp.appId)
+    throw ApiError.badRequest(
+      "Image-header templates need META_APP_ID configured on the server.",
+    );
   let parsedUrl;
-  try { parsedUrl = new URL(imageUrl); } catch { throw ApiError.badRequest('Header image must be a valid HTTPS Cloudinary URL.'); }
-  if (parsedUrl.protocol !== 'https:' || !['res.cloudinary.com', 'cloudinary.com'].includes(parsedUrl.hostname.toLowerCase())) {
-    throw ApiError.badRequest('WhatsApp template header image should be uploaded to this app first (Cloudinary HTTPS URL required).');
+  try {
+    parsedUrl = new URL(imageUrl);
+  } catch {
+    throw ApiError.badRequest(
+      "Header image must be a valid HTTPS Cloudinary URL.",
+    );
   }
-  const imageResponse = await axios.get(imageUrl, { responseType: 'arraybuffer', timeout: 20000, maxContentLength: 8 * 1024 * 1024 });
+  if (
+    parsedUrl.protocol !== "https:" ||
+    !["res.cloudinary.com", "cloudinary.com"].includes(
+      parsedUrl.hostname.toLowerCase(),
+    )
+  ) {
+    throw ApiError.badRequest(
+      "WhatsApp template header image should be uploaded to this app first (Cloudinary HTTPS URL required).",
+    );
+  }
+  const imageResponse = await axios.get(imageUrl, {
+    responseType: "arraybuffer",
+    timeout: 20000,
+    maxContentLength: 8 * 1024 * 1024,
+  });
   const buffer = Buffer.from(imageResponse.data);
-  const mime = String(imageResponse.headers['content-type'] || 'image/jpeg').split(';')[0];
-  if (!mime.startsWith('image/')) throw ApiError.badRequest('No valid image at the template header URL.');
-  if (buffer.length > 5 * 1024 * 1024) throw ApiError.badRequest('Template header image must be under 5 MB.');
-  const init = await axios.post(`https://graph.facebook.com/${env.metaWhatsapp.apiVersion}/${env.metaWhatsapp.appId}/uploads`, null, {
-    params: { file_length: buffer.length, file_type: mime, access_token: env.metaWhatsapp.accessToken }, timeout: 20000,
-  });
+  const mime = String(
+    imageResponse.headers["content-type"] || "image/jpeg",
+  ).split(";")[0];
+  if (!mime.startsWith("image/"))
+    throw ApiError.badRequest("No valid image at the template header URL.");
+  if (buffer.length > 5 * 1024 * 1024)
+    throw ApiError.badRequest("Template header image must be under 5 MB.");
+  const init = await axios.post(
+    `https://graph.facebook.com/${env.metaWhatsapp.apiVersion}/${env.metaWhatsapp.appId}/uploads`,
+    null,
+    {
+      params: {
+        file_length: buffer.length,
+        file_type: mime,
+        access_token: env.metaWhatsapp.accessToken,
+      },
+      timeout: 20000,
+    },
+  );
   const sessionId = init.data?.id;
-  if (!sessionId) throw ApiError.badRequest('Could not start the Meta image upload. Check META_APP_ID and token permissions.');
-  const uploaded = await axios.post(`https://graph.facebook.com/${env.metaWhatsapp.apiVersion}/${sessionId}`, buffer, {
-    headers: { Authorization: `OAuth ${env.metaWhatsapp.accessToken}`, 'Content-Type': 'application/octet-stream', file_offset: '0' }, timeout: 30000, maxBodyLength: 8 * 1024 * 1024,
-  });
+  if (!sessionId)
+    throw ApiError.badRequest(
+      "Could not start the Meta image upload. Check META_APP_ID and token permissions.",
+    );
+  const uploaded = await axios.post(
+    `https://graph.facebook.com/${env.metaWhatsapp.apiVersion}/${sessionId}`,
+    buffer,
+    {
+      headers: {
+        Authorization: `OAuth ${env.metaWhatsapp.accessToken}`,
+        "Content-Type": "application/octet-stream",
+        file_offset: "0",
+      },
+      timeout: 30000,
+      maxBodyLength: 8 * 1024 * 1024,
+    },
+  );
   const handle = uploaded.data?.h;
-  if (!handle) throw ApiError.badRequest('Meta did not return an image handle.');
+  if (!handle)
+    throw ApiError.badRequest("Meta did not return an image handle.");
   return handle;
 }
 
 /** DELETE /api/whatsapp/templates/:name — delete a Meta template by name. */
 const deleteTemplate = asyncHandler(async (req, res) => {
-  const name = String(req.params?.name || '').trim().toLowerCase();
+  const name = String(req.params?.name || "")
+    .trim()
+    .toLowerCase();
   if (!/^[a-z0-9]+(?:_[a-z0-9]+)*$/.test(name)) {
-    throw ApiError.badRequest('Invalid template name.');
+    throw ApiError.badRequest("Invalid template name.");
   }
   if (!env.metaWhatsapp.accessToken || !env.metaWhatsapp.businessAccountId) {
-    throw ApiError.badRequest('Connect your WhatsApp account first.');
+    throw ApiError.badRequest("Connect your WhatsApp account first.");
   }
 
   try {
@@ -577,39 +780,78 @@ const deleteTemplate = asyncHandler(async (req, res) => {
       },
     );
     await WhatsAppTemplateAsset.deleteMany({ ownerId: req.user.id, name });
-    return new ApiResponse(200, { deleted: true, name }, 'WhatsApp template deleted from Meta').send(res);
+    return new ApiResponse(
+      200,
+      { deleted: true, name },
+      "WhatsApp template deleted from Meta",
+    ).send(res);
   } catch (err) {
     const metaError = err.response?.data?.error;
-    logger.warn('[whatsapp] Template delete failed', { name, error: metaError || err.message });
-    throw new ApiError(err.response?.status && err.response.status < 500 ? 400 : 502,
-      metaError?.error_user_msg || metaError?.message || 'Could not delete the template from Meta.',
-      metaError || null);
+    logger.warn("[whatsapp] Template delete failed", {
+      name,
+      error: metaError || err.message,
+    });
+    throw new ApiError(
+      err.response?.status && err.response.status < 500 ? 400 : 502,
+      metaError?.error_user_msg ||
+        metaError?.message ||
+        "Could not delete the template from Meta.",
+      metaError || null,
+    );
   }
 });
 
 /** GET /api/whatsapp/templates — approved templates only, used by the sender. */
 const listApprovedTemplates = asyncHandler(async (req, res) => {
   try {
-    const templates = await addTemplateAssets((await fetchMetaTemplates()).filter((item) => String(item.status).toUpperCase() === "APPROVED"), req.user.id);
-    return new ApiResponse(200, { templates, configured: true }, "Approved templates loaded").send(res);
+    const templates = await addTemplateAssets(
+      (await fetchMetaTemplates()).filter(
+        (item) => String(item.status).toUpperCase() === "APPROVED",
+      ),
+      req.user.id,
+    );
+    return new ApiResponse(
+      200,
+      { templates, configured: true },
+      "Approved templates loaded",
+    ).send(res);
   } catch (err) {
     if (err instanceof ApiError) throw err;
     const metaError = err.response?.data?.error;
-    logger.error("[whatsapp] Could not list approved templates", { error: metaError || err.message });
-    throw new ApiError(502, metaError?.message || "Meta templates could not be loaded. Check WhatsApp permissions and WABA ID.");
+    logger.error("[whatsapp] Could not list approved templates", {
+      error: metaError || err.message,
+    });
+    throw new ApiError(
+      502,
+      metaError?.message ||
+        "Meta templates could not be loaded. Check WhatsApp permissions and WABA ID.",
+    );
   }
 });
 
 /** GET /api/whatsapp/templates/all — status catalogue for the Template Manager. */
 const listAllTemplates = asyncHandler(async (req, res) => {
   try {
-    const templates = await addTemplateAssets(await fetchMetaTemplates(), req.user.id);
-    return new ApiResponse(200, { templates, configured: true }, "WhatsApp templates loaded").send(res);
+    const templates = await addTemplateAssets(
+      await fetchMetaTemplates(),
+      req.user.id,
+    );
+    return new ApiResponse(
+      200,
+      { templates, configured: true },
+      "WhatsApp templates loaded",
+    ).send(res);
   } catch (err) {
     if (err instanceof ApiError) throw err;
     const metaError = err.response?.data?.error;
-    logger.error("[whatsapp] Could not load template catalogue", { error: metaError || err.message });
-    throw new ApiError(502, metaError?.message || "Meta templates could not be loaded. Check whatsapp_business_management permission and WABA ID.");
+    logger.error("[whatsapp] Could not load template catalogue", {
+      error: metaError || err.message,
+    });
+    throw new ApiError(
+      502,
+      metaError?.message ||
+        "Meta templates could not be loaded. Check whatsapp_business_management permission and WABA ID.",
+    );
   }
 });
 
@@ -618,34 +860,59 @@ const createTemplate = asyncHandler(async (req, res) => {
   if (!env.metaWhatsapp.accessToken || !env.metaWhatsapp.businessAccountId) {
     throw ApiError.badRequest("Connect your WhatsApp account first.");
   }
-  const name = String(req.body?.name || "").trim().toLowerCase();
-  const category = String(req.body?.category || "MARKETING").trim().toUpperCase();
+  const name = String(req.body?.name || "")
+    .trim()
+    .toLowerCase();
+  const category = String(req.body?.category || "MARKETING")
+    .trim()
+    .toUpperCase();
   const language = String(req.body?.language || "en_US").trim();
   const bodyText = String(req.body?.bodyText || "").trim();
   const headerText = String(req.body?.headerText || "").trim();
   const headerImageUrl = String(req.body?.headerImageUrl || "").trim();
   const footerText = String(req.body?.footerText || "").trim();
-  const rawSamples = Array.isArray(req.body?.sampleValues) ? req.body.sampleValues : [];
+  const rawSamples = Array.isArray(req.body?.sampleValues)
+    ? req.body.sampleValues
+    : [];
   if (!/^[a-z0-9]+(?:_[a-z0-9]+)*$/.test(name) || name.length > 512) {
-    throw ApiError.badRequest("Template names can use lowercase letters, numbers and single underscores only (e.g. property_offer_2026).");
+    throw ApiError.badRequest(
+      "Template names can use lowercase letters, numbers and single underscores only (e.g. property_offer_2026).",
+    );
   }
-  if (!["MARKETING", "UTILITY"].includes(category)) throw ApiError.badRequest("Category must be MARKETING or UTILITY.");
-  if (!/^[a-z]{2}(?:_[A-Z]{2})?$/.test(language)) throw ApiError.badRequest("Use a language code like en_US or hi_IN.");
-  if (!bodyText || bodyText.length > 1024) throw ApiError.badRequest("Body is required and must be at most 1,024 characters.");
-  if (headerText.length > 60 || footerText.length > 60) throw ApiError.badRequest("Header and footer can be up to 60 characters.");
-  const bodyIndexes = [...bodyText.matchAll(/\{\{(\d+)\}\}/g)].map((match) => Number(match[1]));
+  if (!["MARKETING", "UTILITY"].includes(category))
+    throw ApiError.badRequest("Category must be MARKETING or UTILITY.");
+  if (!/^[a-z]{2}(?:_[A-Z]{2})?$/.test(language))
+    throw ApiError.badRequest("Use a language code like en_US or hi_IN.");
+  if (!bodyText || bodyText.length > 1024)
+    throw ApiError.badRequest(
+      "Body is required and must be at most 1,024 characters.",
+    );
+  if (headerText.length > 60 || footerText.length > 60)
+    throw ApiError.badRequest("Header and footer can be up to 60 characters.");
+  const bodyIndexes = [...bodyText.matchAll(/\{\{(\d+)\}\}/g)].map((match) =>
+    Number(match[1]),
+  );
   if (bodyIndexes.some((value) => value < 1)) {
-    throw ApiError.badRequest("Template variables must look like {{1}}, {{2}}.");
+    throw ApiError.badRequest(
+      "Template variables must look like {{1}}, {{2}}.",
+    );
   }
   const uniqueIndexes = [...new Set(bodyIndexes)].sort((a, b) => a - b);
   if (uniqueIndexes.some((value, index) => value !== index + 1)) {
-    throw ApiError.badRequest("Template variables must be sequential: {{1}}, {{2}}, {{3}} without gaps.");
+    throw ApiError.badRequest(
+      "Template variables must be sequential: {{1}}, {{2}}, {{3}} without gaps.",
+    );
   }
   const components = [];
   if (headerImageUrl) {
-    if (!/^https:\/\//i.test(headerImageUrl)) throw ApiError.badRequest('Header image URL must use HTTPS.');
+    if (!/^https:\/\//i.test(headerImageUrl))
+      throw ApiError.badRequest("Header image URL must use HTTPS.");
     const headerHandle = await uploadTemplateImageToMeta(headerImageUrl);
-    components.push({ type: "HEADER", format: "IMAGE", example: { header_handle: [headerHandle] } });
+    components.push({
+      type: "HEADER",
+      format: "IMAGE",
+      example: { header_handle: [headerHandle] },
+    });
   } else if (headerText) {
     components.push({ type: "HEADER", format: "TEXT", text: headerText });
   }
@@ -653,8 +920,13 @@ const createTemplate = asyncHandler(async (req, res) => {
   const variableCount = bodyIndexes.length ? Math.max(...bodyIndexes) : 0;
   if (variableCount > 0) {
     const samples = rawSamples.map((value) => String(value || "").trim());
-    if (samples.length < variableCount || samples.slice(0, variableCount).some((value) => !value)) {
-      throw ApiError.badRequest(`Provide ${variableCount} sample value(s) for {{1}} to {{${variableCount}}}.`);
+    if (
+      samples.length < variableCount ||
+      samples.slice(0, variableCount).some((value) => !value)
+    ) {
+      throw ApiError.badRequest(
+        `Provide ${variableCount} sample value(s) for {{1}} to {{${variableCount}}}.`,
+      );
     }
     bodyComponent.example = { body_text: [samples.slice(0, variableCount)] };
   }
@@ -665,22 +937,51 @@ const createTemplate = asyncHandler(async (req, res) => {
     const response = await axios.post(
       `https://graph.facebook.com/${env.metaWhatsapp.apiVersion}/${env.metaWhatsapp.businessAccountId}/message_templates`,
       { name, language, category, components },
-      { headers: { Authorization: `Bearer ${env.metaWhatsapp.accessToken}`, "Content-Type": "application/json" }, timeout: 20000 },
+      {
+        headers: {
+          Authorization: `Bearer ${env.metaWhatsapp.accessToken}`,
+          "Content-Type": "application/json",
+        },
+        timeout: 20000,
+      },
     );
     const created = response.data || {};
     await WhatsAppTemplateAsset.findOneAndUpdate(
       { ownerId: req.user.id, name, language },
-      { $set: { imageUrl: headerImageUrl, bodyText, } },
+      { $set: { imageUrl: headerImageUrl, bodyText } },
       { upsert: true, new: true, setDefaultsOnInsert: true },
     );
-    return new ApiResponse(201, {
-      template: { id: created.id || null, name, language, category, status: created.status || "PENDING", components, imageUrl: headerImageUrl, bodyText },
-      meta: created,
-    }, "Template submitted to Meta for approval. Refresh later to see the status.").send(res);
+    return new ApiResponse(
+      201,
+      {
+        template: {
+          id: created.id || null,
+          name,
+          language,
+          category,
+          status: created.status || "PENDING",
+          components,
+          imageUrl: headerImageUrl,
+          bodyText,
+        },
+        meta: created,
+      },
+      "Template submitted to Meta for approval. Refresh later to see the status.",
+    ).send(res);
   } catch (err) {
     const metaError = err.response?.data?.error;
-    logger.warn("[whatsapp] Template creation failed", { name, category, error: metaError || err.message });
-    throw new ApiError(err.response?.status && err.response.status < 500 ? 400 : 502, metaError?.error_user_msg || metaError?.message || "Could not submit the template to Meta. Check the fields.", metaError || null);
+    logger.warn("[whatsapp] Template creation failed", {
+      name,
+      category,
+      error: metaError || err.message,
+    });
+    throw new ApiError(
+      err.response?.status && err.response.status < 500 ? 400 : 502,
+      metaError?.error_user_msg ||
+        metaError?.message ||
+        "Could not submit the template to Meta. Check the fields.",
+      metaError || null,
+    );
   }
 });
 

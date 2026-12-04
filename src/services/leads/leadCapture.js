@@ -63,6 +63,7 @@ function normalizePhone(raw, org) {
   ) {
     const aeShape =
       digits.startsWith("00971") ||
+      (digits.length === 13 && digits.startsWith("9710")) ||
       (digits.length === 10 && digits.startsWith("05")) ||
       (digits.length === 9 && digits.startsWith("5"));
     if (aeShape) {
@@ -226,11 +227,40 @@ async function captureLead(input) {
           org,
         });
         if (!win.allowed) runAt = win.nextAt;
+
+        // } catch (e) {
+        //   logger.warn("[capture] send window check failed, sending as before", {
+        //     error: e.message,
+        //   });
+        // }
       } catch (e) {
-        logger.warn("[capture] send window check failed, sending as before", {
+        // Check fail ho to AE lead ko turant nahi bhejte: agli 09:00 Gulf par reschedule. IN lead pehle jaisa turant.
+        const d = String((lead && lead.phone) || "").replace(/\D/g, "");
+        const inShape =
+          d.length === 10 || (d.startsWith("91") && d.length === 12);
+        const isAe =
+          d.startsWith("971") ||
+          (!inShape &&
+            String((org && org.country) || "")
+              .trim()
+              .toUpperCase() === "AE");
+        if (isAe) {
+          const GULF = 4 * 3600 * 1000; // UAE me DST nahi hai
+          const g = new Date(Date.now() + GULF);
+          let next = new Date(
+            Date.UTC(g.getUTCFullYear(), g.getUTCMonth(), g.getUTCDate(), 9) -
+              GULF,
+          );
+          if (next.getTime() <= Date.now())
+            next = new Date(next.getTime() + 24 * 3600 * 1000);
+          runAt = next;
+        }
+        logger.warn("[capture] send window check failed", {
           error: e.message,
+          rescheduled: !!isAe,
         });
       }
+
       await enqueueLeads({ ownerId, leadIds: [lead._id], runAt });
     } catch (err) {
       logger.warn("[capture] Could not queue opening WhatsApp", {

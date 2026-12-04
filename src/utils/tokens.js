@@ -1,6 +1,6 @@
-const jwt = require('jsonwebtoken');
-const crypto = require('crypto');
-const env = require('../config/env');
+const jwt = require("jsonwebtoken");
+const crypto = require("crypto");
+const env = require("../config/env");
 
 /**
  * Access token: short-lived, sent in Authorization header, carries identity + role.
@@ -10,9 +10,10 @@ function signAccessToken(user) {
     {
       sub: user._id.toString(),
       role: user.role,
+      tv: user.tokenVersion || 0, // B6: middlewares/auth.js compares this with the user's tokenVersion
     },
     env.jwt.accessSecret,
-    { expiresIn: env.jwt.accessExpiresIn }
+    { expiresIn: env.jwt.accessExpiresIn },
   );
 }
 
@@ -24,7 +25,7 @@ function signRefreshToken(user) {
   return jwt.sign(
     { sub: user._id.toString(), tokenVersion: user.tokenVersion || 0 },
     env.jwt.refreshSecret,
-    { expiresIn: env.jwt.refreshExpiresIn }
+    { expiresIn: env.jwt.refreshExpiresIn },
   );
 }
 
@@ -37,29 +38,49 @@ function verifyRefreshToken(token) {
 }
 
 function hashToken(token) {
-  return crypto.createHash('sha256').update(token).digest('hex');
+  return crypto.createHash("sha256").update(token).digest("hex");
 }
 
 /** Generic random token for password reset / email verification links */
 function generateRawToken() {
-  return crypto.randomBytes(32).toString('hex');
+  return crypto.randomBytes(32).toString("hex");
 }
 
 /* ---- Separate PropAI admin panel ---- */
 function signAdminAccessToken(user) {
-  return jwt.sign({ sub: user._id.toString(), aud: 'propai-admin' }, env.jwt.adminAccessSecret, { expiresIn: '2h' });
+  return jwt.sign(
+    {
+      sub: user._id.toString(),
+      aud: "propai-admin",
+      tv: user.tokenVersion || 0,
+    },
+    env.jwt.adminAccessSecret,
+    { expiresIn: "2h" },
+  ); // B6
 }
 
 function signAdminRefreshToken(user) {
-  return jwt.sign({ sub: user._id.toString(), aud: 'propai-admin', tokenVersion: user.tokenVersion || 0 }, env.jwt.adminRefreshSecret, { expiresIn: '7d' });
+  return jwt.sign(
+    {
+      sub: user._id.toString(),
+      aud: "propai-admin",
+      tokenVersion: user.tokenVersion || 0,
+    },
+    env.jwt.adminRefreshSecret,
+    { expiresIn: "7d" },
+  );
 }
 
 function verifyAdminAccessToken(token) {
-  return jwt.verify(token, env.jwt.adminAccessSecret, { audience: 'propai-admin' });
+  return jwt.verify(token, env.jwt.adminAccessSecret, {
+    audience: "propai-admin",
+  });
 }
 
 function verifyAdminRefreshToken(token) {
-  return jwt.verify(token, env.jwt.adminRefreshSecret, { audience: 'propai-admin' });
+  return jwt.verify(token, env.jwt.adminRefreshSecret, {
+    audience: "propai-admin",
+  });
 }
 
 /**
@@ -68,9 +89,14 @@ function verifyAdminRefreshToken(token) {
  */
 function signSupportToken(adminUser, orgId) {
   return jwt.sign(
-    { sub: adminUser._id.toString(), typ: 'support', org: String(orgId) },
+    {
+      sub: adminUser._id.toString(),
+      typ: "support",
+      org: String(orgId),
+      tv: adminUser.tokenVersion || 0,
+    },
     env.jwt.accessSecret,
-    { expiresIn: '60m' }
+    { expiresIn: "60m" },
   );
 }
 

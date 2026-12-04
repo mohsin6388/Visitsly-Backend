@@ -29,13 +29,16 @@ const http = axios.create({ timeout: 20_000 });
 // missing permission) mean EVERY send for this company will fail. Flag the
 // company's WhatsApp status so the dashboard shows a clear "Reconnect" banner
 // instead of silent failures. Throttled per company.
-const CONNECTION_ERROR_CODES = new Set([190, 102, 10, 200, 131031, 131005, 133010, 368, 131042]);
+const CONNECTION_ERROR_CODES = new Set([
+  190, 102, 10, 200, 131031, 131005, 133010, 368, 131042,
+]);
 const lastFlagAt = new Map();
 http.interceptors.response.use(undefined, (error) => {
   try {
     const metaError = error.response?.data?.error;
     const code = Number(metaError?.code);
-    const unsupportedId = code === 100 && Number(metaError?.error_subcode) === 33;
+    const unsupportedId =
+      code === 100 && Number(metaError?.error_subcode) === 33;
     if (metaError && (CONNECTION_ERROR_CODES.has(code) || unsupportedId)) {
       const org = require("../../context/tenantContext").getOrg();
       const key = org?._id ? String(org._id) : null;
@@ -93,6 +96,18 @@ function toWhatsAppNumber(phone) {
   // If a lead was entered as a plain 10-digit Indian mobile number, make it
   // WhatsApp-ready automatically. International numbers with an explicit
   // country code are left untouched.
+  // Dubai company: 05x… / 5x… / 971 0 5x… -> 971 5x… (invalid ho to purana logic)
+  const aeOrg =
+    String(require("../../context/tenantContext").getOrg()?.country || "")
+      .trim()
+      .toUpperCase() === "AE";
+  if (aeOrg) {
+    const r = require("../../utils/phone").normalizePhone(String(phone), {
+      defaultCountry: "AE",
+    });
+    if (r.ok) return r.phone;
+  }
+
   if (digits.length === 10 && env.metaWhatsapp.defaultCountryCode) {
     digits = `${env.metaWhatsapp.defaultCountryCode}${digits}`;
   }
@@ -136,9 +151,7 @@ async function sendTemplateMessage({
   }
 
   if (!templateName) {
-    throw new Error(
-      "No WhatsApp template name provided for this send",
-    );
+    throw new Error("No WhatsApp template name provided for this send");
   }
 
   const payload = {
@@ -249,7 +262,10 @@ async function sendButtonsMessage({ phone, text, buttons = [] }) {
   assertConfigured();
   const list = buttons.slice(0, 3).map((b, i) => ({
     type: "reply",
-    reply: { id: String(b.id || `btn_${i + 1}`).slice(0, 256), title: String(b.title || "").slice(0, 20) },
+    reply: {
+      id: String(b.id || `btn_${i + 1}`).slice(0, 256),
+      title: String(b.title || "").slice(0, 20),
+    },
   }));
   const payload = {
     messaging_product: "whatsapp",
@@ -263,12 +279,17 @@ async function sendButtonsMessage({ phone, text, buttons = [] }) {
     },
   };
   try {
-    const { data } = await http.post(`${baseUrl()}/messages`, payload, { headers: headers() });
+    const { data } = await http.post(`${baseUrl()}/messages`, payload, {
+      headers: headers(),
+    });
     return { messageId: extractMessageId(data), raw: data, interactive: true };
   } catch (err) {
     const metaError = err.response?.data?.error;
     if (metaError?.code === 131047) {
-      const windowErr = new Error("WHATSAPP_24H_WINDOW_CLOSED: " + (metaError.message || "Re-engagement message"));
+      const windowErr = new Error(
+        "WHATSAPP_24H_WINDOW_CLOSED: " +
+          (metaError.message || "Re-engagement message"),
+      );
       windowErr.code = "WHATSAPP_24H_WINDOW_CLOSED";
       windowErr.metaError = metaError;
       throw windowErr;
@@ -562,7 +583,11 @@ async function getWabaSubscriptions() {
     return data;
   } catch (err) {
     const metaError = err.response?.data?.error;
-    const apiError = new Error(metaError?.message || err.message || "Could not read WABA webhook subscription");
+    const apiError = new Error(
+      metaError?.message ||
+        err.message ||
+        "Could not read WABA webhook subscription",
+    );
     apiError.code = metaError?.code || "META_WABA_SUBSCRIPTION_READ_FAILED";
     apiError.metaError = metaError || null;
     apiError.response = err.response;

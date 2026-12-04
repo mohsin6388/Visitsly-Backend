@@ -929,6 +929,54 @@ async function processJobInTenant(job) {
       return lead;
     }
   } catch (err) {
+    // AE lead: if the window check itself failed, never send blind. Reschedule to next 09:00 Gulf time (UTC+4).
+    // Same AE rule as sendWindow.isAeLead / leadCapture.js. India leads fall through to the old behavior.
+    let aeRetryAt = null;
+    try {
+      const digits = String(lead?.phone || "").replace(/\D/g, "");
+      const isAe = digits.startsWith("971")
+        ? true
+        : digits.length === 10 ||
+            (digits.startsWith("91") && digits.length === 12)
+          ? false
+          : org?.country === "AE";
+      if (lead && isAe) {
+        const GULF_MS = 4 * 60 * 60 * 1000;
+        const g = new Date(Date.now() + GULF_MS);
+        let t =
+          Date.UTC(
+            g.getUTCFullYear(),
+            g.getUTCMonth(),
+            g.getUTCDate(),
+            9,
+            0,
+            0,
+          ) - GULF_MS;
+        if (t <= Date.now()) t += 24 * 60 * 60 * 1000;
+        aeRetryAt = new Date(t);
+      }
+    } catch (_) {
+      aeRetryAt = null;
+    }
+    if (aeRetryAt) {
+      logger.warn("[queue] send window check failed for AE lead, rescheduled", {
+        error: err.message,
+        nextRunAt: aeRetryAt,
+      });
+      await OutboundJob.updateOne(
+        { _id: job._id },
+        {
+          $set: {
+            status: "pending",
+            lockedAt: null,
+            nextRunAt: aeRetryAt,
+            lastError: "Send window check failed, rescheduled",
+          },
+          $inc: { attempts: -1 },
+        },
+      );
+      return lead;
+    }
     logger.warn("[queue] send window check failed, sending as before", {
       error: err.message,
     });

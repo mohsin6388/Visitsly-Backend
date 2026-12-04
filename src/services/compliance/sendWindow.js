@@ -8,7 +8,7 @@
  * aur caller usi time par reschedule karta hai.
  *
  * India (IN) leads par koi asar nahi: hamesha { allowed: true }.
- * Env khali ya galat ho to bhi allowed: true (window band hai).
+ * Env khali ho to default 09:00-18:00 Gulf lagta hai. Env galat format me ho to allowed: true (window band).
  *
  * Legal wali logic hai: verify with local counsel.
  * Sirf marketing / bulk / opening outreach par lagao. Customer ke reply, visit confirmation jaise
@@ -59,7 +59,9 @@ const hhmm = (min) =>
 function checkSend({ lead, org, now = Date.now() } = {}) {
   if (!isAeLead(lead, org))
     return { allowed: true, nextAt: null, reason: null };
-  const win = parseWindow(process.env.SEND_WINDOW_AE);
+  const win = parseWindow(
+    String(process.env.SEND_WINDOW_AE || "").trim() || "09:00-18:00",
+  );
   if (!win) return { allowed: true, nextAt: null, reason: null };
 
   const tz = getMarket("AE").timezone; // Gulf time, market config se

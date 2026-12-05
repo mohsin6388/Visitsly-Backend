@@ -19,6 +19,8 @@ process.env.BREVO_FROM_EMAIL = "noreply@example.com";
 process.env.INVOICE_PREFIX = "VIS";
 process.env.INVOICE_GSTIN = "27ABCDE1234F1Z5";
 process.env.INVOICE_COMPANY_NAME = "Visitsly Test Co";
+process.env.TAX_RATE_AED = "0.05"; // pin: tests must not depend on the local .env
+process.env.AE_TAX_MODE = "vat";
 const R = (p) => require(path.join(ROOT, p));
 const mongoose = require("mongoose");
 mongoose.set("bufferCommands", false);
@@ -135,12 +137,24 @@ const seedInvoice = (over = {}) =>
       });
     },
   );
-  await t("AED / USD: tax is 0 and the subtotal is the total", () => {
+
+  await t("AED: 5% VAT, subtotal + tax = amount", () => {
     assert.deepStrictEqual(invoiceService.taxBreakup(499, "AED"), {
-      taxRate: 0,
-      subtotal: 499,
-      taxAmount: 0,
+      taxRate: 0.05,
+      subtotal: 475.24,
+      taxAmount: 23.76,
     });
+    for (const amount of [1, 499, 523.95, 999, 1049.5]) {
+      const b = invoiceService.taxBreakup(amount, "AED");
+      assert.strictEqual(b.taxRate, 0.05);
+      assert.strictEqual(
+        Math.round((b.subtotal + b.taxAmount) * 100),
+        Math.round(amount * 100),
+        `amount ${amount}`,
+      );
+    }
+  });
+  await t("USD: tax is 0 and the subtotal is the total", () => {
     assert.deepStrictEqual(invoiceService.taxBreakup(149.5, "USD"), {
       taxRate: 0,
       subtotal: 149.5,
@@ -304,9 +318,9 @@ const seedInvoice = (over = {}) =>
         {
           ...base,
           currency: "AED",
-          taxRate: 0,
-          subtotal: 826,
-          taxAmount: 0,
+          taxRate: 0.05,
+          subtotal: 786.67,
+          taxAmount: 39.33,
           status: "paid",
         },
         { name: "X" },

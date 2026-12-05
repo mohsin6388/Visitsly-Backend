@@ -59,10 +59,10 @@ const hhmm = (min) =>
 function checkSend({ lead, org, now = Date.now() } = {}) {
   if (!isAeLead(lead, org))
     return { allowed: true, nextAt: null, reason: null };
-  const win = parseWindow(
-    String(process.env.SEND_WINDOW_AE || "").trim() || "09:00-18:00",
-  );
-  if (!win) return { allowed: true, nextAt: null, reason: null };
+  // Empty OR invalid SEND_WINDOW_AE -> default 09:00-18:00 Gulf (never "window off").
+  const win =
+    parseWindow(String(process.env.SEND_WINDOW_AE || "").trim()) ||
+    parseWindow("09:00-18:00");
 
   const tz = getMarket("AE").timezone; // Gulf time, market config se
   const t = orgTime.shifted(tz, now);

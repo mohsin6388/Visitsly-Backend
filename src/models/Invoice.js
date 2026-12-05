@@ -83,7 +83,12 @@ const invoiceSchema = new Schema(
     emailResends: { day: { type: String }, count: { type: Number } },
     // Crash safety (B2): "claimed" when paid is recorded, "done" once the plan / add-on is applied. Old rows have neither.
     applyState: { type: String },
+
     applyAt: { type: Date },
+    // Payment received but not applied (account deletion requested): needs a manual refund.
+    needsRefund: { type: Boolean },
+    needsRefundAt: { type: Date },
+    needsRefundReason: { type: String },
   },
   { timestamps: true },
 );

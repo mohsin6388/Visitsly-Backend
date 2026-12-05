@@ -12,6 +12,26 @@ const SECRET_VARS = [
   "ENCRYPTION_KEY",
 ];
 
+const REQUIRED_VARS = [
+  {
+    name: "RAZORPAY_KEY_ID",
+    reason: "is missing (payments cannot be created)",
+  },
+  {
+    name: "RAZORPAY_KEY_SECRET",
+    reason: "is missing (payments cannot be created)",
+  },
+  {
+    name: "RAZORPAY_WEBHOOK_SECRET",
+    reason: "is missing (Razorpay webhook signature check cannot work)",
+  },
+  { name: "BREVO_API_KEY", reason: "is missing (emails cannot be sent)" },
+  {
+    name: "BREVO_WEBHOOK_SECRET",
+    reason: "is missing (Brevo webhooks would be rejected)",
+  },
+];
+
 const LOCAL_HOSTS = new Set([
   "localhost",
   "127.0.0.1",
@@ -60,6 +80,10 @@ function getProdEnvProblems(env = process.env) {
       name: "META_WHATSAPP_APP_SECRET",
       reason: "is empty (webhook signature check cannot work)",
     });
+  }
+
+  for (const { name, reason } of REQUIRED_VARS) {
+    if (!String(env[name] || "").trim()) problems.push({ name, reason });
   }
 
   if (env.COOKIE_SECURE !== "true") {

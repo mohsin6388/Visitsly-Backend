@@ -29,14 +29,15 @@ async function test(name, fn) {
 }
 
 // OPT_OUT_RE webhookHandler me export nahi hota: source se wahi line padh kar chalate hain (source ko nahi chhua).
-const src = fs.readFileSync(
-  path.join(ROOT, "src/services/whatsapp/webhookHandler.js"),
-  "utf8",
-);
-// Regex ek line me ho ya agli line par (formatter ne tod di ho), dono chalega.
-const reMatch = src.match(/const OPT_OUT_RE\s*=\s*(\/.+\/[a-z]*)\s*;/);
-if (!reMatch) throw new Error("OPT_OUT_RE webhookHandler.js me nahi mila");
-const OPT_OUT_RE = new Function(`return ${reMatch[1]};`)();
+// Opt-out / START matcher lives in its own module; webhookHandler.js calls it.
+const { isOptOut, isResubscribe } = R("services/whatsapp/optOut");
+// Source of a file with full-line // comments removed (used by the wiring guard tests below).
+const liveSrc = (rel) =>
+  fs
+    .readFileSync(path.join(ROOT, rel), "utf8")
+    .split(/\r?\n/)
+    .filter((l) => !/^\s*\/\//.test(l))
+    .join("\n");
 
 function withEnv(vars, fn) {
   const old = {};
@@ -79,7 +80,7 @@ function withEnv(vars, fn) {
       "ان سبسکرائب",
       "میسج مت بھیجو",
     ]) {
-      assert.ok(OPT_OUT_RE.test(w), `should opt out: ${w}`);
+      assert.ok(isOptOut(w), `should opt out: ${w}`);
     }
   });
   await test("opt-out: normal Arabic sentences do NOT match", () => {
@@ -89,7 +90,7 @@ function withEnv(vars, fn) {
       "مرحبا",
       "السلام عليكم",
     ]) {
-      assert.ok(!OPT_OUT_RE.test(w), `should NOT opt out: ${w}`);
+      assert.ok(!isOptOut(w), `should NOT opt out: ${w}`);
     }
   });
   await test("opt-out: purane English / Hinglish words same", () => {
@@ -108,7 +109,7 @@ function withEnv(vars, fn) {
       "remove me",
       "do not contact",
     ]) {
-      assert.ok(OPT_OUT_RE.test(w), `should opt out: ${w}`);
+      assert.ok(isOptOut(w), `should opt out: ${w}`);
     }
     for (const w of [
       "hello",
@@ -116,7 +117,65 @@ function withEnv(vars, fn) {
       "not interested",
       "please call me",
     ]) {
-      assert.ok(!OPT_OUT_RE.test(w), `should NOT opt out: ${w}`);
+      assert.ok(!isOptOut(w), `should NOT opt out: ${w}`);
+    }
+  });
+
+  await test("opt-out (new rule): whole-message keyword or clear phrase opts out", () => {
+    for (const w of [
+      "stop",
+      "STOP",
+      "Stop!",
+      "unsubscribe",
+      "please stop messaging me",
+      "stop sending me messages",
+      "don't message me again",
+      "توقف",
+    ]) {
+      assert.ok(isOptOut(w), `should opt out: ${w}`);
+    }
+  });
+  await test("opt-out (new rule): normal messages with block / stop inside are NOT opt-outs", () => {
+    for (const w of [
+      "Block A me flat hai?",
+      "bus stop paas hai?",
+      "hi",
+      "hello",
+      "block a",
+      "stop by tomorrow for a site visit",
+    ]) {
+      assert.ok(!isOptOut(w), `should NOT opt out: ${w}`);
+    }
+    // bare "block" counts only as the whole message
+    assert.ok(isOptOut("block"));
+    assert.ok(isOptOut("Block."));
+  });
+  await test("START re-subscribes; hi / hello do not (START is never an opt-out)", () => {
+    for (const w of ["START", "start", "Start!"]) {
+      assert.ok(isResubscribe(w), `should re-subscribe: ${w}`);
+      assert.ok(!isOptOut(w), `START must not opt out: ${w}`);
+    }
+    for (const w of ["hi", "hello", "hi start"]) {
+      assert.ok(!isResubscribe(w), `should NOT re-subscribe: ${w}`);
+    }
+  });
+  await test("webhookHandler wiring: uses isOptOut / isResubscribe, every regex it uses is defined", () => {
+    const wh = liveSrc("src/services/whatsapp/webhookHandler.js");
+    assert.ok(/isOptOut\(body\)/.test(wh), "isOptOut(body) not used");
+    assert.ok(/isResubscribe\(body\)/.test(wh), "isResubscribe(body) not used");
+    assert.ok(
+      !/OPT_OUT_RE|OPT_OUT_SHORT_RE/.test(wh),
+      "old opt-out regexes must be gone",
+    );
+    // A regex used with .test() must be defined in live (non-comment) code, else ReferenceError at runtime.
+    const used = new Set(
+      [...wh.matchAll(/\b([A-Z][A-Z0-9_]*_RE)\.test\(/g)].map((m) => m[1]),
+    );
+    for (const name of used) {
+      assert.ok(
+        new RegExp(`const ${name}\\s*=`).test(wh),
+        `${name} is used but not defined (commented out?)`,
+      );
     }
   });
   await test("opt-out reply: Arabic / Urdu message -> reply in that language (catalog)", () => {
@@ -200,16 +259,64 @@ function withEnv(vars, fn) {
         true,
       );
     }));
-  await test("sendWindow: env empty / invalid -> window off (everything allowed)", () => {
-    for (const v of [undefined, "", "garbage", "18:00-09:00"]) {
-      withEnv({ SEND_WINDOW_AE: v }, () =>
-        assert.strictEqual(
-          sw.checkSend({ lead: AE, org: { country: "AE" }, now: gulf(23) })
-            .allowed,
-          true,
-        ),
-      );
-    }
+  // Default window 09:00-18:00 Gulf: used when SEND_WINDOW_AE is empty AND when it is invalid.
+  const assertDefaultAeWindow = () => {
+    const ae = { lead: AE, org: { country: "AE" } };
+    assert.strictEqual(sw.checkSend({ ...ae, now: gulf(12) }).allowed, true);
+    const early = sw.checkSend({ ...ae, now: gulf(8, 30) });
+    assert.strictEqual(early.allowed, false);
+    assert.strictEqual(early.nextAt.toISOString(), "2026-12-01T05:00:00.000Z"); // 09:00 Gulf, same day
+    const late = sw.checkSend({ ...ae, now: gulf(23) });
+    assert.strictEqual(late.allowed, false);
+    assert.strictEqual(late.nextAt.toISOString(), "2026-12-02T05:00:00.000Z"); // next day 09:00 Gulf
+  };
+  await test("sendWindow: AE + empty SEND_WINDOW_AE -> default 09:00-18:00 Gulf", () => {
+    for (const v of [undefined, "", "   "])
+      withEnv({ SEND_WINDOW_AE: v }, assertDefaultAeWindow);
+  });
+  await test("sendWindow: AE + invalid SEND_WINDOW_AE -> falls back to default 09:00-18:00 Gulf", () => {
+    for (const v of ["garbage", "18:00-09:00", "25:00-26:00", "09:00"])
+      withEnv({ SEND_WINDOW_AE: v }, assertDefaultAeWindow);
+  });
+  await test("sendWindow: IN lead never affected by empty / invalid SEND_WINDOW_AE", () => {
+    for (const v of [undefined, "", "garbage", "18:00-09:00"])
+      withEnv({ SEND_WINDOW_AE: v }, () => {
+        for (const h of [0, 3, 8, 12, 19, 23])
+          assert.deepStrictEqual(
+            sw.checkSend({ lead: IN, org: { country: "IN" }, now: gulf(h) }),
+            { allowed: true, nextAt: null, reason: null },
+          );
+      });
+  });
+  await test("sendWindow: checkSend never swallows an error (the caller reschedules)", () => {
+    const broken = {
+      get phone() {
+        throw new Error("boom");
+      },
+    };
+    assert.throws(
+      () =>
+        sw.checkSend({ lead: broken, org: { country: "AE" }, now: gulf(12) }),
+      /boom/,
+    );
+  });
+  await test("bulkWorker: if the send-window check throws, an AE lead is rescheduled; others send as before", () => {
+    // Source guard: processJobInTenant is not exported, so this reads the live code of its catch block.
+    const bw = liveSrc("src/services/queue/bulkWorker.js");
+    assert.ok(
+      /require\("..\/compliance\/sendWindow"\)\.checkSend/.test(bw),
+      "checkSend not called",
+    );
+    assert.ok(
+      /for AE lead, rescheduled[\s\S]{0,300}status: "pending"[\s\S]{0,120}nextRunAt: aeRetryAt/.test(
+        bw,
+      ),
+      "AE lead is not rescheduled to pending/nextRunAt when the check throws",
+    );
+    assert.ok(
+      /send window check failed, sending as before/.test(bw),
+      "non-AE fall-through missing",
+    );
   });
   await test("sendWindow: window hours come from env (not hardcoded)", () =>
     withEnv({ SEND_WINDOW_AE: "10:00-14:00" }, () => {

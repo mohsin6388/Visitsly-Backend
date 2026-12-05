@@ -659,6 +659,94 @@ async function reclaimStuck(invoiceId) {
     { new: true },
   );
 }
+/**
+ * A payment was captured but must NOT be applied (account deletion requested).
+ * Marks the invoice needsRefund, writes an AuditLog row and notifies the platform admins
+ * (with the Razorpay payment id) so the money is refunded by hand.
+ * Idempotent: only the first call writes the audit row + notifications. Never throws.
+ */
+async function flagNeedsRefund(orgId, invoice, paymentId, reason) {
+  const pid = paymentId || invoice?.razorpayPaymentId || null;
+  try {
+    const flagged = await Invoice.findOneAndUpdate(
+      { _id: invoice._id, needsRefund: { $ne: true } },
+      {
+        $set: {
+          needsRefund: true,
+          needsRefundAt: new Date(),
+          needsRefundReason: reason,
+          applyState: "refund_needed", // stops reclaimStuck() from re-running this payment
+        },
+      },
+      { new: true },
+    );
+    if (!flagged) return false; // already flagged earlier
+
+    logger.error("[billing] Payment received but NOT applied, refund needed", {
+      orgId: String(orgId),
+      paymentId: pid,
+      invoiceId: String(invoice._id),
+      reason,
+    });
+
+    await require("../../models/AuditLog")
+      .create({
+        orgId,
+        action: "billing.payment_needs_refund",
+        entityType: "Invoice",
+        entityId: invoice._id,
+        meta: {
+          paymentId: pid,
+          orderId: invoice.razorpayOrderId || null,
+          kind: invoice.kind || null,
+          plan: invoice.plan || null,
+          addon: invoice.addon?.key || null,
+          amount: invoice.amount,
+          currency: invoice.currency,
+          reason,
+        },
+      })
+      .catch((err) =>
+        logger.error("[billing] could not write needs-refund audit log", {
+          paymentId: pid,
+          error: err.message,
+        }),
+      );
+
+    const User = require("../../models/User");
+    const Notification = require("../../models/Notification");
+    const or = [{ isSuperAdmin: true }];
+    if (env.saas.superAdminEmails?.length)
+      or.push({ email: { $in: env.saas.superAdminEmails } });
+    const admins = await User.find({ $or: or }).select("_id").lean();
+    if (!admins.length)
+      logger.error("[billing] refund needed but no platform admin to notify", {
+        paymentId: pid,
+        orgId: String(orgId),
+      });
+    for (const a of admins) {
+      await Notification.create({
+        userId: a._id,
+        type: "payment_needs_refund",
+        title: `Refund needed: payment ${pid || "(id missing)"}`,
+        body: `Org ${orgId} paid ${invoice.amount} ${invoice.currency || ""} (invoice ${invoice._id}) but the account is scheduled for deletion, so it was NOT applied. Refund payment ${pid || "(check order " + (invoice.razorpayOrderId || "?") + ")"} in Razorpay.`,
+      }).catch((err) =>
+        logger.error("[billing] could not notify admin about needed refund", {
+          paymentId: pid,
+          error: err.message,
+        }),
+      );
+    }
+    return true;
+  } catch (err) {
+    logger.error("[billing] flagNeedsRefund failed", {
+      orgId: String(orgId),
+      paymentId: pid,
+      error: err.message,
+    });
+    return false;
+  }
+}
 
 /** Activates a paid plan order (idempotent: webhook + browser may both report it). */
 async function applyPlanOrder(orgId, invoice, paymentId, paidAt) {
@@ -701,12 +789,28 @@ async function applyPlanOrder(orgId, invoice, paymentId, paidAt) {
       { _id: invoice._id },
       { $set: { periodStart: from, periodEnd } },
     );
-  await activate(orgId, { plan: invoice.plan, cycle, periodEnd });
+  const activated = await activate(orgId, {
+    plan: invoice.plan,
+    cycle,
+    periodEnd,
+  });
+  if (!activated) {
+    // activate() refused (account deletion requested): the plan was NOT applied.
+    // Don't redeem the coupon or send the invoice; flag it for a manual refund.
+    await flagNeedsRefund(
+      orgId,
+      invoice,
+      paymentId,
+      "Plan payment received but account deletion is requested; plan not activated",
+    );
+    return false;
+  }
   await Organization.updateOne(
     { _id: orgId },
     { $set: { "razorpay.mode": "order" } },
   );
   orgService.invalidate(orgId);
+  // const periodEnd
   // const periodEnd = periodEndFrom(cycle, from);
   // await activate(orgId, { plan: invoice.plan, cycle, periodEnd });
   // await Organization.updateOne(
@@ -936,7 +1040,19 @@ async function grantAddon(orgId, invoice, paymentId, paidAt) {
   );
   // Not claimable: a crashed run may have left it paid-but-not-applied → take it over.
   if (!claimed) claimed = await reclaimStuck(invoice._id);
-  if (!claimed) return false; // already applied (webhook + client both report success) // already applied (webhook + client both report success)
+  if (!claimed) return false; // already applied (webhook + client both report success)
+
+  // Account deletion requested: never grant (same rule as activate()). Flag for refund.
+  const orgState = await Organization.findById(orgId).select("deletion").lean();
+  if (orgState?.deletion?.requestedAt) {
+    await flagNeedsRefund(
+      orgId,
+      invoice,
+      paymentId,
+      "Add-on payment received but account deletion is requested; add-on not granted",
+    );
+    return false;
+  }
   const key = invoice.addon?.key;
   const qty = invoice.addon?.quantity || 1;
   const rule = ADDON_RULES[key] || {};
@@ -1358,7 +1474,8 @@ async function handleWebhook(event) {
       }
       break;
     case "payment.failed":
-      if (isPending) await clearPending(org._id);
+      // Do NOT clearPending here: the customer can retry in the same Razorpay popup.
+      // Pending is cleared only on abandonCheckout() or subscription.cancelled.
       if (payment?.id) {
         await recordInvoice(org._id, {
           plan: org.plan,

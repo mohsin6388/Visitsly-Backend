@@ -1134,7 +1134,7 @@ async function startBulkWorker() {
         `[queue] ${migrated.modifiedCount} old job(s) set to channel=whatsapp`,
       );
 
-    const recovered = await recoverStuckJobs(0); // boot par saare 'processing' jobs purane hain
+    const recovered = await recoverStuckJobs(); // default 5 min cutoff
     if (recovered)
       logger.warn(
         `[queue] Boot recovery: ${recovered} job(s) reset to pending`,

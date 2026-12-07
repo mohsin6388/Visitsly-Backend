@@ -84,6 +84,8 @@ const listMeetings = asyncHandler(async (req, res) => {
       : null;
     m.conversationId = m.conversationId || conversation?._id || null;
     m.chatSummary = conversation?.aiSummary || "";
+    // Contact was deleted from the Upload section: the page shows the saved name/number instead.
+    m.leadRemoved = !m.leadId;
   });
   const [todayCount, upcomingCount, chatBooked] = await Promise.all([
     Meeting.countDocuments({

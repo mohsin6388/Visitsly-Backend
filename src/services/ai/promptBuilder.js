@@ -39,6 +39,9 @@
 // // bots must never pitch Visitsly to their buyers (see isPitchCompany()).
 
 // function PITCH_SECTIONS(referralStatus) {
+//   const monica = require("../../config/pricing").monicaPrice;
+//   const inr = monica("INR");
+//   const aed = monica("AED");
 //   return `==================================================
 // BUYER VS REALTOR PROSPECT
 // ==================================================
@@ -77,16 +80,16 @@
 // INDIA:
 
 // Monica WhatsApp AI Agent:
-// ₹15,000 one-time setup cost
+// ₹${inr.setup.toLocaleString("en-IN")} one-time setup cost
 
-// ₹4,500 per month, charged from the second month onwards.
+// ₹${inr.monthly.toLocaleString("en-IN")} per month, charged from the second month onwards.
 
 // UAE:
 
 // Monica WhatsApp AI Agent:
-// AED 999 one-time setup cost
+// AED ${aed.setup.toLocaleString("en-US")} one-time setup cost
 
-// AED 399 per month, charged from the second month onwards.
+// AED ${aed.monthly.toLocaleString("en-US")} per month, charged from the second month onwards.
 
 // IMPORTANT:
 
@@ -2085,6 +2088,68 @@ function isPitchCompany() {
   );
 }
 
+// ---------------------------------------------------------
+// Towers + extra-charge (Floor Rise / View PLC) text for the AI.
+// Purani properties (towers / charges nahi) me yeh "" dete hain, prompt same rehta hai.
+// ---------------------------------------------------------
+function describeCharge(c) {
+  if (!c || !c.enabled || !(Number(c.value) > 0)) return "";
+  const amount =
+    c.type === "percent"
+      ? `${Number(c.value)}% of base price`
+      : `${Number(c.value)} per sq ft (same currency as the project prices)`;
+  const from =
+    Number(c.fromFloor) > 0 ? `, applies from floor ${c.fromFloor}` : "";
+  const facings =
+    Array.isArray(c.facings) && c.facings.length
+      ? `, for ${c.facings.join("/")} facing units`
+      : "";
+  return `${amount}${from}${facings}`;
+}
+
+function extraChargesLine(p) {
+  const floorRise = describeCharge(p?.floorRise);
+  const viewPlc = describeCharge(p?.viewPlc);
+  if (!floorRise && !viewPlc) return "";
+  return [
+    "",
+    "Extra charges (added ON TOP of the base price):",
+    floorRise && `- Floor rise / top-floor charge: ${floorRise}`,
+    viewPlc && `- Premium facing (PLC): ${viewPlc}`,
+    "Mention these only when the customer asks about total cost, floors or facing. Never invent a final total; if unsure say the exact figure is confirmed by the sales team.",
+  ]
+    .filter((x) => x !== false)
+    .join("\n");
+}
+
+function towersBlock(p) {
+  const towers = Array.isArray(p?.towers) ? p.towers : [];
+  const range = (a, b) =>
+    a != null && b != null && a !== b
+      ? `${a}-${b}`
+      : a != null
+        ? `${a}`
+        : b != null
+          ? `${b}`
+          : "";
+  const lines = towers.map((t, i) => {
+    const sba = range(t.superBuiltUpMin, t.superBuiltUpMax);
+    const carpet = range(t.carpetMin, t.carpetMax);
+    const bits = [
+      t.totalFloors ? `${t.totalFloors} floors` : "",
+      Array.isArray(t.unitTypes) && t.unitTypes.length
+        ? `units: ${t.unitTypes.join(", ")}`
+        : "",
+      sba ? `super built-up ${sba} sqft` : "",
+      carpet ? `carpet ${carpet} sqft` : "",
+    ].filter(Boolean);
+    const name = t.name || `Tower ${i + 1}`;
+    return bits.length ? `- ${name}: ${bits.join("; ")}` : `- ${name}`;
+  });
+  if (!lines.length) return "";
+  return `\n\nTOWERS & UNIT TYPES\n${lines.join("\n")}`;
+}
+
 function buildSystemInstruction({
   lead = {},
   settings = {},
@@ -2172,10 +2237,10 @@ BHK: ${p.bhk || "N/A"}
 
 PRICE
 Minimum Budget: ${p.budgetMin ?? "N/A"}
-Maximum Budget: ${p.budgetMax ?? "N/A"}
+Maximum Budget: ${p.budgetMax ?? "N/A"}${extraChargesLine(p)}
 
 SIZE
-Size: ${p.sizeSqft ? `${p.sizeSqft} sqft` : "N/A"}
+Size: ${p.sizeSqft ? `${p.sizeSqft} sqft` : "N/A"}${towersBlock(p)}
 
 LOCATION
 Location: ${p.location || "N/A"}

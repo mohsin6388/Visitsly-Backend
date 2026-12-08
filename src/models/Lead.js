@@ -119,6 +119,12 @@ const leadSchema = new Schema(
     duplicateOf: { type: Schema.Types.ObjectId, ref: "Lead", default: null },
     assignedTo: { type: Schema.Types.ObjectId, ref: "User", default: null },
     assignedAt: { type: Date, default: null },
+    // How the lead got its current owner: an owner's manual choice is never overridden automatically.
+    assignSource: {
+      type: String,
+      enum: ["manual", "round_robin", "property", null],
+      default: null,
+    },
 
     // ---- Lead capture (website form, portals, Meta / Google lead ads) ----
     sourceDetail: { type: String, trim: true, default: null }, // form / campaign / portal listing

@@ -264,6 +264,12 @@ const propertyBodyShape = z.object({
   description: z.string().max(4000).optional(),
   images: z.array(z.string().url("Each image must be a valid URL")).optional(),
   isActive: z.boolean().optional(),
+  // Team member this property's enquiries go to (null = nobody / use normal routing).
+  assignedTo: z
+    .string()
+    .regex(/^[0-9a-fA-F]{24}$/, "Invalid id")
+    .nullable()
+    .optional(),
   availability: z.enum(["available", "booked", "sold"]).optional(),
   floor: z.string().max(40).optional(),
   possession: z.string().max(60).optional(),

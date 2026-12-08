@@ -1993,8 +1993,26 @@ async function handleInbound({ conversation, lead, message }) {
         requestedProperty ||
         turnProperty ||
         null;
-      if (currentPropertyAfter)
+      if (currentPropertyAfter) {
+        // First property this customer talks about → lead goes to that property's team member
+        // (replaces a random round-robin pick, never an owner's manual assignment).
+        const firstProperty = !conversation.currentPropertyId;
         conversation.currentPropertyId = currentPropertyAfter._id;
+        if (firstProperty) {
+          await require("../leads/routing")
+            .assignFromProperty(
+              tenantContext.getOrg(),
+              lead,
+              currentPropertyAfter._id,
+              { replaceRoundRobin: true },
+            )
+            .catch((err) =>
+              logger.warn("[ai] property assign failed", {
+                error: err.message,
+              }),
+            );
+        }
+      }
       const sentMediaNow = Boolean(wantsImages || wantsBrochure);
       const kindAfter = currentPropertyAfter
         ? mediaKindOf(currentPropertyAfter)

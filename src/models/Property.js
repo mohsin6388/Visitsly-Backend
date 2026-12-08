@@ -207,6 +207,9 @@ const propertySchema = new Schema(
 
     isActive: { type: Boolean, default: true },
 
+    // Team member who handles this property: new enquiries for it are assigned to them.
+    assignedTo: { type: Schema.Types.ObjectId, ref: "User", default: null },
+
     // Excel-mode inventory status. Only "available" units are suggested by the AI.
     availability: {
       type: String,

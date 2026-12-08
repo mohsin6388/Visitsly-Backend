@@ -5,7 +5,11 @@ const Notification = require("../../models/Notification");
 const Organization = require("../../models/Organization");
 const tenantContext = require("../../context/tenantContext");
 const orgService = require("../saas/orgService");
-const { autoAssign } = require("./routing");
+const {
+  autoAssign,
+  assignFromProperty,
+  findPropertyForEnquiry,
+} = require("./routing");
 const { emitToUser } = require("../../sockets");
 const logger = require("../../utils/logger");
 const orgTime = require("../../utils/time");
@@ -200,10 +204,21 @@ async function captureLead(input) {
     ).catch(() => {});
   }
 
-  const assignee = await autoAssign(org, lead).catch((err) => {
-    logger.warn("[capture] auto-assign failed", { error: err.message });
-    return null;
-  });
+  // Enquiry for a property that has a team member → that member gets the lead.
+  // Otherwise fall back to the company's normal routing (round robin).
+  let assignee = null;
+  try {
+    const propId = await findPropertyForEnquiry(ownerId, input);
+    if (propId) assignee = await assignFromProperty(org, lead, propId);
+  } catch (err) {
+    logger.warn("[capture] property assign failed", { error: err.message });
+  }
+  if (!assignee) {
+    assignee = await autoAssign(org, lead).catch((err) => {
+      logger.warn("[capture] auto-assign failed", { error: err.message });
+      return null;
+    });
+  }
 
   await Notification.create({
     userId: ownerId,

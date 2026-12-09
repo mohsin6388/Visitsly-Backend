@@ -13,10 +13,17 @@ const storage = multer.memoryStorage();
 const csvFileFilter = (req, file, cb) => {
   const filename = String(file.originalname || "").toLowerCase();
   const isCsv = filename.endsWith(".csv") || file.mimetype === "text/csv";
-  const isXlsx = filename.endsWith(".xlsx") || file.mimetype === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  const isXlsx =
+    filename.endsWith(".xlsx") ||
+    file.mimetype ===
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
   if (!isCsv && !isXlsx) {
-    return cb(ApiError.badRequest("Upload a .csv or .xlsx file. Legacy .xls files are not supported; save them as .xlsx first."));
+    return cb(
+      ApiError.badRequest(
+        "Upload a .csv or .xlsx file. Legacy .xls files are not supported; save them as .xlsx first.",
+      ),
+    );
   }
 
   cb(null, true);
@@ -78,21 +85,74 @@ const uploadBrochure = multer({
   },
 });
 
-
 const uploadImage = multer({
   storage,
   fileFilter: (req, file, cb) => {
-    const allowed = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']);
-    if (!allowed.has(String(file.mimetype || '').toLowerCase())) {
-      return cb(ApiError.badRequest('Image must be JPG, PNG, WebP, GIF or AVIF.'));
+    const allowed = new Set([
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+      "image/gif",
+      "image/avif",
+    ]);
+    if (!allowed.has(String(file.mimetype || "").toLowerCase())) {
+      return cb(
+        ApiError.badRequest("Image must be JPG, PNG, WebP, GIF or AVIF."),
+      );
     }
     cb(null, true);
   },
   limits: { fileSize: 25 * 1024 * 1024, files: 1 },
 });
 
+/* =========================
+   PROJECT VIDEO (one MP4 / 3GP, WhatsApp-sized)
+========================= */
+
+// WhatsApp (Meta) only accepts MP4 / 3GP videos up to 16 MB, so the same limit is enforced here:
+// anything bigger could be shown on the card but never sent to a customer.
+const MAX_VIDEO_MB = 16;
+
+const videoMulter = multer({
+  storage,
+  fileFilter: (req, file, cb) => {
+    const mime = String(file.mimetype || "").toLowerCase();
+    const name = String(file.originalname || "").toLowerCase();
+    const ok =
+      mime === "video/mp4" ||
+      mime === "video/3gpp" ||
+      name.endsWith(".mp4") ||
+      name.endsWith(".3gp");
+    if (!ok) {
+      return cb(
+        ApiError.badRequest(
+          "Video must be an MP4 (or 3GP) file, the formats WhatsApp can send.",
+        ),
+      );
+    }
+    cb(null, true);
+  },
+  limits: { fileSize: MAX_VIDEO_MB * 1024 * 1024, files: 1 },
+});
+
+const uploadVideo = {
+  single: (field) => (req, res, next) =>
+    videoMulter.single(field)(req, res, (err) => {
+      if (err && err.code === "LIMIT_FILE_SIZE") {
+        return next(
+          ApiError.badRequest(
+            `Video must be ${MAX_VIDEO_MB} MB or smaller (WhatsApp limit). Compress it and try again.`,
+          ),
+        );
+      }
+      return next(err);
+    }),
+};
+
 module.exports = {
   uploadImage,
   uploadCsv,
   uploadBrochure,
+  uploadVideo,
+  MAX_VIDEO_MB,
 };

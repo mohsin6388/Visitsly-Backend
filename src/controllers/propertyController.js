@@ -614,7 +614,7 @@ const { uploadBufferToCloudinary } = require("../services/cloudinaryUpload");
 const {
   extractPropertyDataWithAI,
 } = require("../services/brochureAiExtractor");
-const { upsertSite } = require("../services/sites/siteBrochure");
+const { upsertSite, keyFor } = require("../services/sites/siteBrochure");
 const cloudinary = require("../config/cloudinary");
 const { normaliseExtracted } = require("../services/brochureValidation");
 const {
@@ -711,15 +711,62 @@ const confirmImport = asyncHandler(async (req, res) => {
  * brochure + photos onto the project's site (best effort, like before).
  */
 async function createBrochureProperty(ownerId, fields, brochure, images) {
-  const property = await Property.create({
-    ownerId,
-    ...fields,
-    images,
-    brochureUrl: brochure.url,
-    brochureName: brochure.originalName,
-    dataSource: "brochure",
-    brochureExtractionStatus: "completed",
-    brochureExtractedAt: new Date(),
+  // Same project already in the sheet? Update that row with the brochure's details instead of
+  // creating a duplicate. Empty brochure values never wipe what is already filled in.
+  let property = null;
+  let wasUpdated = false;
+  const nameKey = keyFor(fields.projectName);
+  if (nameKey) {
+    const rows = await Property.find({ ownerId })
+      .select("_id projectName createdAt")
+      .sort({ createdAt: 1 })
+      .lean();
+    const hit = rows.find((r) => keyFor(r.projectName) === nameKey);
+    if (hit) {
+      const existing = await Property.findById(hit._id);
+      const KEEP = new Set([
+        "ownerId",
+        "assignedTo",
+        "isActive",
+        "images",
+        "_id",
+      ]);
+      for (const [k, v] of Object.entries(fields)) {
+        if (KEEP.has(k)) continue;
+        const empty =
+          v === undefined ||
+          v === null ||
+          v === "" ||
+          (Array.isArray(v) && v.length === 0);
+        if (!empty) existing.set(k, v);
+      }
+      existing.images = Array.from(
+        new Set([...(existing.images || []), ...images]),
+      );
+      existing.brochureUrl = brochure.url;
+      existing.brochureName = brochure.originalName;
+      existing.brochureExtractionStatus = "completed";
+      existing.brochureExtractedAt = new Date();
+      await existing.save();
+      property = existing;
+      wasUpdated = true;
+    }
+  }
+  if (!property) {
+    property = await Property.create({
+      ownerId,
+      ...fields,
+      images,
+      brochureUrl: brochure.url,
+      brochureName: brochure.originalName,
+      dataSource: "brochure",
+      brochureExtractionStatus: "completed",
+      brochureExtractedAt: new Date(),
+    });
+  }
+  Object.defineProperty(property, "wasUpdated", {
+    value: wasUpdated,
+    enumerable: false,
   });
 
   // Keep the brochure and photos on the project's own site too, so every
@@ -882,9 +929,11 @@ const confirmBrochureProperty = asyncHandler(async (req, res) => {
     images,
   );
   return new ApiResponse(
-    201,
+    property.wasUpdated ? 200 : 201,
     { property, brochure, images, warnings: normalised.warnings },
-    "Property created successfully",
+    property.wasUpdated
+      ? "Existing property updated from the brochure"
+      : "Property created successfully",
   ).send(res);
 });
 

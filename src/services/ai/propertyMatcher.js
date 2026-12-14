@@ -47,7 +47,11 @@ async function matchProperties(
   // 1. LOAD COMPLETE ACTIVE INVENTORY
   // ---------------------------------------------------------
 
-  const allProperties = await Property.find(activeFilter).limit(1000).lean();
+  const found = await Property.find(activeFilter).limit(1000).lean();
+  // Builder projects with tracked inventory and nothing left are not suggested.
+  const allProperties = found.filter(
+    (p) => !(p.inventory?.totalUnits > 0 && p.inventory.availableUnits === 0),
+  );
 
   if (!allProperties.length) {
     return [];

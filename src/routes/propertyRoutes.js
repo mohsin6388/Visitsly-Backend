@@ -17,6 +17,7 @@ const {
   listProperties,
   getProperty,
   updateProperty,
+  updateUnitAvailability,
   deleteProperty,
   bulkDeleteProperties,
   exportProperties,
@@ -29,6 +30,7 @@ const {
   idParamSchema,
   bulkDeleteSchema,
   importConfirmSchema,
+  unitAvailabilitySchema,
 } = require("../validators/propertyValidators");
 
 const { confirmBrochureSchema } = require("../services/brochureValidation");
@@ -71,7 +73,12 @@ router.post(
   ]),
   extractBrochureForReview,
 );
-router.post("/brochure/confirm", ownerOnly, validate(confirmBrochureSchema), confirmBrochureProperty);
+router.post(
+  "/brochure/confirm",
+  ownerOnly,
+  validate(confirmBrochureSchema),
+  confirmBrochureProperty,
+);
 
 // IMPORTANT: specific/static paths (import/*, export, bulk-delete) must be
 // registered BEFORE the generic "/:id" route below, otherwise Express would
@@ -92,7 +99,13 @@ router.post(
   validate(importConfirmSchema),
   confirmImport,
 );
-router.get("/export", ownerOnly, roleGuard("builder", "admin"), inventoryFeature, exportProperties);
+router.get(
+  "/export",
+  ownerOnly,
+  roleGuard("builder", "admin"),
+  inventoryFeature,
+  exportProperties,
+);
 router.post(
   "/bulk-delete",
   ownerOnly,
@@ -100,12 +113,7 @@ router.post(
   validate(bulkDeleteSchema),
   bulkDeleteProperties,
 );
-router.post(
-  "/",
-  ownerOnly,
-  validate(createPropertySchema),
-  createProperty,
-);
+router.post("/", ownerOnly, validate(createPropertySchema), createProperty);
 
 // Read access: builders (own inventory), admins (any), AND brokers (read-only,
 // active listings only) — brokers need this to browse/match properties for leads.
@@ -115,24 +123,15 @@ router.get(
   validate(listPropertiesQuerySchema),
   listProperties,
 );
-router.get(
-  "/:id",
-  propertyRead,
-  validate(idParamSchema),
-  getProperty,
-);
+router.get("/:id", propertyRead, validate(idParamSchema), getProperty);
 
+router.patch("/:id", ownerOnly, validate(updatePropertySchema), updateProperty);
 router.patch(
-  "/:id",
+  "/:id/towers/:towerId/unit-mix/:mixId/availability",
   ownerOnly,
-  validate(updatePropertySchema),
-  updateProperty,
+  validate(unitAvailabilitySchema),
+  updateUnitAvailability,
 );
-router.delete(
-  "/:id",
-  ownerOnly,
-  validate(idParamSchema),
-  deleteProperty,
-);
+router.delete("/:id", ownerOnly, validate(idParamSchema), deleteProperty);
 
 module.exports = router;

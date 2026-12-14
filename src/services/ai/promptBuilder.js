@@ -2122,6 +2122,43 @@ function extraChargesLine(p) {
     .join("\n");
 }
 
+// Status only: exact flat counts must never reach the AI.
+function unitStatus(u) {
+  const available = u.availableUnits || 0;
+  if (available === 0) return "sold out";
+  if (available <= 5 || available <= (u.totalUnits || 0) * 0.2)
+    return "limited";
+  return "available";
+}
+
+function unitMixLines(tower, currency) {
+  return (tower.unitMix || []).map((u) => {
+    const rate = u.ratePerSqft ?? tower.ratePerSqft;
+    const bits = [
+      [u.bhk, u.typeLabel].filter(Boolean).join(" "),
+      u.superArea ? `super built-up ${u.superArea} sqft` : "",
+      u.builtUpArea ? `built-up ${u.builtUpArea} sqft` : "",
+      u.carpetArea ? `carpet ${u.carpetArea} sqft` : "",
+      rate ? `rate ${currency} ${rate}/sqft` : "",
+      `status: ${unitStatus(u)}`,
+    ].filter(Boolean);
+    return `\n    * ${bits.join("; ")}`;
+  });
+}
+
+function inventoryNote(p) {
+  if (!p?.towers?.some((t) => t.unitMix?.length) || !p.inventory?.updatedAt) {
+    return "";
+  }
+  const date = new Date(p.inventory.updatedAt).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Asia/Kolkata",
+  });
+  return `\nInventory last updated ${date}; confirm with the sales team before promising.`;
+}
+
 function towersBlock(p) {
   const towers = Array.isArray(p?.towers) ? p.towers : [];
   const range = (a, b) =>
@@ -2144,10 +2181,11 @@ function towersBlock(p) {
       carpet ? `carpet ${carpet} sqft` : "",
     ].filter(Boolean);
     const name = t.name || `Tower ${i + 1}`;
-    return bits.length ? `- ${name}: ${bits.join("; ")}` : `- ${name}`;
+    const head = bits.length ? `- ${name}: ${bits.join("; ")}` : `- ${name}`;
+    return head + unitMixLines(t, p.currency || "INR").join("");
   });
   if (!lines.length) return "";
-  return `\n\nTOWERS & UNIT TYPES\n${lines.join("\n")}`;
+  return `\n\nTOWERS & UNIT TYPES\n${lines.join("\n")}${inventoryNote(p)}`;
 }
 
 function buildSystemInstruction({

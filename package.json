@@ -14,6 +14,7 @@
     "seed:superadmin": "node src/utils/seedSuperAdmin.js",
     "seed:demo-dubai": "node src/scripts/seedDemoDubai.js",
     "test:saas": "node test/saas-pricing.smoke.js",
+    "test:builder": "node test/builder-inventory.smoke.js",
     "test:voice": "node test/voice-realtime.smoke.js && node test/voice-leadcall.smoke.js",
     "test:language": "node test/language.smoke.js",
     "test:minutes": "node test/voice-minutes.smoke.js",

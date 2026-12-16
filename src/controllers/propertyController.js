@@ -27,6 +27,10 @@ const {
   fillTowersFromUnitMix,
   summariseInventory,
 } = require("../services/properties/builderInventory");
+const {
+  stripBuilderStructure,
+  applyBuilderStructure,
+} = require("../services/properties/builderNormalize");
 
 /**
  * Scoping: builders only see/manage their own inventory. Admins can pass
@@ -268,12 +272,17 @@ const extractBrochureForReview = asyncHandler(async (req, res) => {
 
   let normalised;
   try {
+    // Builder accounts get the full structured extraction (configurations, phases,
+    // towers, specs ...). Broker / Agency keep the original basic extraction.
+    const isBuilder = isBuilderOrg(req.org);
     const extractedData = await extractPropertyDataWithAI(brochure.url, {
       isAe: isAeOrg(req.org),
+      isBuilder,
     });
     normalised = normaliseExtracted(extractedData, {
       currency: isAeOrg(req.org) ? "AED" : "INR",
       isAe: isAeOrg(req.org),
+      isBuilder,
     });
   } catch (error) {
     console.error("[brochure-ai] Extraction failed:", error.message);
@@ -314,13 +323,27 @@ const extractBrochureForReview = asyncHandler(async (req, res) => {
 const confirmBrochureProperty = asyncHandler(async (req, res) => {
   const { brochure: b, images = [], ...fields } = req.body;
   let normalised;
+  const isBuilder = isBuilderOrg(req.org);
   try {
     normalised = normaliseExtracted(fields, {
       currency: isAeOrg(req.org) ? "AED" : "INR",
       isAe: isAeOrg(req.org),
+      isBuilder,
     });
   } catch (err) {
     throw ApiError.badRequest(err.message);
+  }
+  // Same cleaning + summary derivation as manual entry, so both save one structure.
+  // Non-builder orgs: any builder-only keys are dropped (no-op for them otherwise).
+  let data = stripBuilderStructure(normalised.data, req.org);
+  data = applyBuilderStructure(data, req.org, { isCreate: true });
+  if (isBuilder && data.builderDataVersion) {
+    // The owner reviewed and approved the extracted data before saving.
+    data.brochureExtraction = {
+      ...(data.brochureExtraction || {}),
+      reviewedAt: new Date(),
+      reviewedBy: req.user.id,
+    };
   }
   const brochure = {
     url: b.url,
@@ -329,7 +352,7 @@ const confirmBrochureProperty = asyncHandler(async (req, res) => {
   };
   const property = await createBrochureProperty(
     req.user.id,
-    normalised.data,
+    data,
     brochure,
     images,
   );
@@ -353,6 +376,14 @@ const confirmBrochureProperty = asyncHandler(async (req, res) => {
  */
 
 const uploadBrochureAndImages = asyncHandler(async (req, res) => {
+  // Builder accounts must review the extracted details before anything is saved.
+  // (This legacy endpoint creates the property immediately, so it is closed for them.)
+  if (isBuilderOrg(req.org)) {
+    throw ApiError.badRequest(
+      "Builder accounts review brochure details before saving. Use the brochure upload with review (POST /properties/brochure/extract, then /properties/brochure/confirm).",
+    );
+  }
+
   const brochureFile = req.files?.brochure?.[0];
   const imageFiles = req.files?.images || [];
 
@@ -573,18 +604,21 @@ function normalizePricingBlocks(body) {
  * POST /api/properties
  */
 const createProperty = asyncHandler(async (req, res) => {
-  const cleaned = stripBuilderFields(stripAeFields(req.body, req.org), req.org);
-  const body = summariseInventory(
-    deriveSummaryFromTowers(
-      fillTowersFromUnitMix(normalizePricingBlocks(cleaned)),
+  const cleaned = stripBuilderStructure(
+    stripBuilderFields(stripAeFields(req.body, req.org), req.org),
+    req.org,
+  );
+  const body = applyBuilderStructure(
+    summariseInventory(
+      deriveSummaryFromTowers(
+        fillTowersFromUnitMix(normalizePricingBlocks(cleaned)),
+        { isCreate: true },
+      ),
       { isCreate: true },
     ),
+    req.org,
     { isCreate: true },
   );
-  // const body = deriveSummaryFromTowers(
-  //   normalizePricingBlocks(stripAeFields(req.body, req.org)),
-  //   { isCreate: true },
-  // );
   const property = await Property.create({
     ...body,
     ownerId: req.user.id,
@@ -640,6 +674,7 @@ const listProperties = asyncHandler(async (req, res) => {
 
   const [properties, total] = await Promise.all([
     Property.find(filter)
+      .select("-units") // individual units can be many; the list does not need them (GET /:id returns them)
       .sort(sort)
       .skip((page - 1) * limit)
       .limit(limit)
@@ -670,11 +705,17 @@ const getProperty = asyncHandler(async (req, res) => {
  * PATCH /api/properties/:id
  */
 const updateProperty = asyncHandler(async (req, res) => {
-  const cleaned = stripBuilderFields(stripAeFields(req.body, req.org), req.org);
-  const body = summariseInventory(
-    deriveSummaryFromTowers(
-      fillTowersFromUnitMix(normalizePricingBlocks(cleaned)),
+  const cleaned = stripBuilderStructure(
+    stripBuilderFields(stripAeFields(req.body, req.org), req.org),
+    req.org,
+  );
+  const body = applyBuilderStructure(
+    summariseInventory(
+      deriveSummaryFromTowers(
+        fillTowersFromUnitMix(normalizePricingBlocks(cleaned)),
+      ),
     ),
+    req.org,
   );
   const update = { $set: body };
   // Towers were replaced and none has a unit mix: drop the old summary.

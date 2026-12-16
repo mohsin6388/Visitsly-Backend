@@ -2182,7 +2182,7 @@ function towersBlock(p) {
     ].filter(Boolean);
     const name = t.name || `Tower ${i + 1}`;
     const head = bits.length ? `- ${name}: ${bits.join("; ")}` : `- ${name}`;
-    return head + unitMixLines(t, p.currency || "INR").join("");
+    return head + unitMixLines(t, p.currency || "").join("");
   });
   if (!lines.length) return "";
   return `\n\nTOWERS & UNIT TYPES\n${lines.join("\n")}${inventoryNote(p)}`;

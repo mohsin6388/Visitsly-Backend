@@ -38,6 +38,73 @@ Rules for these extra keys:
 - currency: a 3-letter code such as AED if prices are shown, else null.
 `;
 
+// Builder accounts: full structured extraction (Project -> Phases -> Towers -> Configurations).
+// Same JSON shape the Property model / manual form use, so review + save need no mapping.
+const BUILDER_PROMPT = `
+You are an expert real estate brochure data extraction assistant for BUILDERS / DEVELOPERS.
+Analyze the COMPLETE attached brochure: every page, and read text, tables, floor-plan images, unit plans and diagrams.
+
+RULES
+1. Return ONLY valid JSON. No markdown, no explanations.
+2. NEVER invent or estimate a value. Missing value => null (or [] for lists). Do not copy values from other projects.
+3. Each apartment configuration (Type A, Type B, Type C ...) is its OWN object. NEVER merge two configurations just because the BHK is the same; if their floor plan, rooms or areas differ they stay separate.
+4. Keep the EXACT configuration names and room names used in the brochure ("Utility with Toilet", "Puja Room", "Entrance Foyer", "Dress Area" ...). Do not rename.
+5. rooms = ONLY the extra/additional rooms that really exist in that configuration (study, servant room, utility, utility with toilet, puja room, family room, lounge, store room, store room with toilet, entrance foyer, dress area, dining, living, kitchen, custom ...), each as {"type": "...", "count": n}. Do not list rooms that are not shown.
+6. bhk is a number (3, 4, 2.5; studio = 0). bedroomCount, toiletCount, attachedToilets, commonToilets, balconyCount are whole numbers or null.
+7. Areas: keep every area the brochure gives, as plain numbers with the unit as printed: "sqft", "sqm", "sqyd", "acre", "hectare" or "other". Do not convert units.
+8. Prices: plain numbers (no symbols or commas). Convert lakh / crore to full numbers (1.25 Cr = 12500000). Keep price per configuration.
+9. RERA / registration numbers: copy EXACTLY as printed (letters, slashes, spacing). Each phase has its own number if the brochure shows several.
+10. Dates: "YYYY-MM-DD" only when a full date is printed. If only month + year is printed use "YYYY-MM-01" and add a warning that the day is not stated.
+11. Link configurations to towers and phases by NAME (towerNames, phaseNames) only when the brochure states it.
+12. Individual units ("units") ONLY if the brochure lists specific unit numbers. Otherwise [].
+13. For every configuration, phase and tower add "source": {"pages": [page numbers, 1-based], "evidence": "short exact text or table row you used (max 200 chars)", "confidence": 0 to 1, "needsReview": true/false}.
+14. If a value is uncertain, unclear, or two pages disagree: set needsReview=true and add an entry to "warnings" ({"field": "...", "message": "...", "pages": []}). Do not pick silently.
+15. If the same configuration name has different areas in different towers, keep them as separate objects, name them "<name> (<tower>)" and add a warning.
+
+Return exactly this JSON structure:
+
+{
+  "projectName": null, "builderName": null, "propertyType": null, "projectType": null,
+  "description": null, "location": null, "city": null, "state": null, "country": null, "pinCode": null,
+  "mapsLink": null, "website": null, "projectStatus": null,
+  "launchDate": null, "possessionDate": null,
+  "totalLandArea": {"value": null, "unit": "acre"},
+  "totalTowers": null, "totalFloors": null, "totalUnits": null,
+  "amenities": [], "parking": false,
+  "nearby": {"metro": [], "schools": [], "hospitals": [], "shopping": [], "roads": [], "airports": []},
+  "reraNumber": null, "reraAuthority": null, "reraWebsite": null,
+  "phases": [
+    {"name": null, "reraNumber": null, "reraAuthority": null, "reraWebsite": null, "registrationDate": null, "proposedCompletionDate": null, "status": null, "towerNames": [], "source": {}}
+  ],
+  "towers": [
+    {"name": null, "number": null, "totalFloors": null, "status": null, "phaseName": null, "configurationNames": [], "amenities": [], "specifications": [], "source": {}}
+  ],
+  "configurations": [
+    {
+      "name": null, "label": null, "apartmentType": null, "bhk": null,
+      "bedroomCount": null, "toiletCount": null, "attachedToilets": null, "commonToilets": null, "balconyCount": null,
+      "rooms": [{"type": null, "count": 1}],
+      "areas": {"superBuiltUpArea": null, "builtUpArea": null, "carpetArea": null, "balconyArea": null, "otherAreas": [{"label": null, "value": null}], "unit": "sqft"},
+      "pricing": {"startingPrice": null, "maxPrice": null, "baseRatePerSqft": null, "plc": null, "floorRise": null, "otherCharges": [], "notes": null},
+      "towerNames": [], "phaseNames": [], "notes": null, "source": {}
+    }
+  ],
+  "specifications": [{"category": "Structure|Flooring|Kitchen|Bathroom|Doors and Windows|Electrical|Plumbing|Air Conditioning|Security|Fire Safety|Other", "label": null, "value": null}],
+  "charges": {
+    "basePrice": null, "priceMin": null, "priceMax": null, "ratePerSqft": null, "plc": null,
+    "clubCharges": null, "parkingCharges": null, "maintenanceCharges": null, "maintenanceBasis": null,
+    "gstPercent": null, "registrationCharges": null, "otherCharges": [{"label": null, "amount": null, "basis": "fixed", "note": null}],
+    "paymentPlans": [{"name": null, "milestones": [{"label": null, "percent": null}], "notes": null}], "notes": null
+  },
+  "legalDocuments": [{"category": "legal|approval|permit|other", "name": null, "number": null, "issuedBy": null, "phaseName": null}],
+  "units": [],
+  "pageCount": null,
+  "warnings": []
+}
+
+Also fill the simple summary fields if clearly stated: budgetMin, budgetMax (numbers), sizeSqft (smallest area, number), bhk (text like "3, 4"), nearbyMetro, nearbySchool, nearbyHospital (short text). Use null when unknown.
+`;
+
 async function extractPropertyDataWithAI(brochureUrl, opts = {}) {
   if (!brochureUrl) {
     throw new Error("Brochure URL is required");
@@ -153,12 +220,15 @@ Return exactly this JSON structure:
               uploadedFile.uri,
               uploadedFile.mimeType || "application/pdf",
             ),
-            opts.isAe ? prompt + AE_EXTRA_PROMPT : prompt,
+            (opts.isBuilder ? BUILDER_PROMPT : prompt) +
+              (opts.isAe ? AE_EXTRA_PROMPT : ""),
           ]),
 
           config: {
             temperature: 0,
             responseMimeType: "application/json",
+            // Builder output (many configurations) is long; the default limit can cut the JSON.
+            ...(opts.isBuilder ? { maxOutputTokens: 32000 } : {}),
           },
         });
       } catch (err) {
@@ -178,6 +248,15 @@ Return exactly this JSON structure:
 
   if (!response) {
     throw lastErr || new Error("All Gemini models failed");
+  }
+
+  // Best effort: the PDF copy on Gemini is no longer needed.
+  ai.files.delete({ name: uploadedFile.name }).catch(() => {});
+
+  if (response.candidates?.[0]?.finishReason === "MAX_TOKENS") {
+    throw new Error(
+      "Brochure is too large to extract in one go (output was cut off)",
+    );
   }
 
   const text = response.text?.trim();
@@ -201,7 +280,17 @@ Return exactly this JSON structure:
     throw new Error("Gemini returned invalid JSON");
   }
 
-  console.log("[brochure-ai] Extracted property data:", extractedData);
+  console.log(
+    "[brochure-ai] Extracted:",
+    opts.isBuilder
+      ? {
+          project: extractedData?.projectName,
+          configurations: extractedData?.configurations?.length || 0,
+          phases: extractedData?.phases?.length || 0,
+          towers: extractedData?.towers?.length || 0,
+        }
+      : extractedData,
+  );
 
   return extractedData;
 }

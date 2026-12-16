@@ -5,7 +5,11 @@ const authenticate = require("../middlewares/auth");
 const roleGuard = require("../middlewares/roleGuard");
 const can = require("../middlewares/can");
 const validate = require("../middlewares/validate");
-const { uploadCsv, uploadBrochure } = require("../middlewares/upload");
+const {
+  uploadCsv,
+  uploadBrochure,
+  uploadFloorPlans,
+} = require("../middlewares/upload");
 
 const {
   previewImport,
@@ -33,6 +37,9 @@ const {
   unitAvailabilitySchema,
 } = require("../validators/propertyValidators");
 
+const {
+  uploadFloorPlanFiles,
+} = require("../controllers/propertyMediaController");
 const { confirmBrochureSchema } = require("../services/brochureValidation");
 const { requireFeature } = require("../services/saas/subscription");
 
@@ -113,6 +120,14 @@ router.post(
   validate(bulkDeleteSchema),
   bulkDeleteProperties,
 );
+// Builder: upload floor plans / master plan / legal documents, get back URLs.
+router.post(
+  "/floor-plans",
+  ownerOnly,
+  uploadFloorPlans.array("files"),
+  uploadFloorPlanFiles,
+);
+
 router.post("/", ownerOnly, validate(createPropertySchema), createProperty);
 
 // Read access: builders (own inventory), admins (any), AND brokers (read-only,

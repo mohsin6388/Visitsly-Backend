@@ -149,7 +149,73 @@ const uploadVideo = {
     }),
 };
 
+/* =========================
+   FLOOR PLANS / MASTER PLAN / LEGAL DOCS (Builder)
+========================= */
+
+const FLOOR_PLAN_MIMES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/avif",
+  "application/pdf",
+]);
+const MAX_FLOOR_PLAN_MB = 25;
+const MAX_FLOOR_PLAN_FILES = 10;
+
+const floorPlanMulter = multer({
+  storage,
+  fileFilter: (req, file, cb) => {
+    const mime = String(file.mimetype || "").toLowerCase();
+    const isPdfName = String(file.originalname || "")
+      .toLowerCase()
+      .endsWith(".pdf");
+    if (
+      !FLOOR_PLAN_MIMES.has(mime) &&
+      !(mime === "application/octet-stream" && isPdfName)
+    ) {
+      return cb(
+        ApiError.badRequest(
+          "Floor plans must be JPG, PNG, WebP, AVIF or PDF files.",
+        ),
+      );
+    }
+    cb(null, true);
+  },
+  limits: {
+    fileSize: MAX_FLOOR_PLAN_MB * 1024 * 1024,
+    files: MAX_FLOOR_PLAN_FILES,
+  },
+});
+
+// Friendly errors for size / count limits.
+const uploadFloorPlans = {
+  array: (field) => (req, res, next) =>
+    floorPlanMulter.array(field, MAX_FLOOR_PLAN_FILES)(req, res, (err) => {
+      if (err && err.code === "LIMIT_FILE_SIZE") {
+        return next(
+          ApiError.badRequest(
+            `Each file must be ${MAX_FLOOR_PLAN_MB} MB or smaller.`,
+          ),
+        );
+      }
+      if (
+        err &&
+        (err.code === "LIMIT_FILE_COUNT" ||
+          err.code === "LIMIT_UNEXPECTED_FILE")
+      ) {
+        return next(
+          ApiError.badRequest(
+            `You can upload up to ${MAX_FLOOR_PLAN_FILES} files at a time.`,
+          ),
+        );
+      }
+      return next(err);
+    }),
+};
+
 module.exports = {
+  uploadFloorPlans,
   uploadImage,
   uploadCsv,
   uploadBrochure,

@@ -1,0 +1,128 @@
+name: Deploy Visitsly Backend
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visitsly-backend-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to Visitsly VPS
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Configure secure SSH
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+          chmod 600 ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/known_hosts
+
+          ssh-keygen -F "[$VPS_HOST]:$VPS_PORT" -f ~/.ssh/known_hosts >/dev/null
+
+          ssh \
+            -i ~/.ssh/id_ed25519 \
+            -p "$VPS_PORT" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "$VPS_USER@$VPS_HOST" 'bash -s' <<'REMOTE'
+
+          set -Eeuo pipefail
+
+          APP="/var/www/visitsly-backend/repo"
+          cd "$APP"
+
+          echo "========== CHECK CURRENT REPOSITORY =========="
+
+          test "$(git branch --show-current)" = "main"
+
+          if ! git diff --quiet || ! git diff --cached --quiet; then
+            echo "ERROR: Tracked local changes detected. Deployment stopped."
+            exit 1
+          fi
+
+          PREVIOUS_COMMIT="$(git rev-parse HEAD)"
+          echo "Previous commit: $PREVIOUS_COMMIT"
+
+          echo
+          echo "========== PULL LATEST CODE =========="
+
+          git pull --ff-only origin main
+
+          rollback() {
+            echo "========== ROLLING BACK =========="
+
+            git reset --hard "$PREVIOUS_COMMIT"
+            npm ci --omit=dev
+            pm2 restart visitsly-backend
+
+            for i in $(seq 1 12); do
+              if curl -fsS --max-time 5 \
+                http://127.0.0.1:5017/api/health >/dev/null; then
+                echo "Previous version recovered."
+                return 0
+              fi
+              sleep 5
+            done
+
+            echo "WARNING: Previous version health check also failed."
+            return 1
+          }
+
+          echo
+          echo "========== INSTALL PRODUCTION DEPENDENCIES =========="
+
+          if ! npm ci --omit=dev; then
+            rollback || true
+            exit 1
+          fi
+
+          echo
+          echo "========== RESTART PM2 =========="
+
+          if ! pm2 restart visitsly-backend; then
+            rollback || true
+            exit 1
+          fi
+
+          echo
+          echo "========== VERIFY API HEALTH =========="
+
+          for i in $(seq 1 12); do
+            if curl -fsS --max-time 5 \
+              http://127.0.0.1:5017/api/health; then
+              echo
+              echo "SUCCESS: Visitsly Backend deployed and healthy."
+              exit 0
+            fi
+
+            echo "Health check attempt $i/12 failed. Retrying..."
+            sleep 5
+          done
+
+          echo "ERROR: New deployment failed health checks."
+          rollback || true
+          exit 1
+
+          REMOTE

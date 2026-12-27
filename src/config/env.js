@@ -273,6 +273,14 @@
 // module.exports = env;
 
 require("dotenv").config();
+
+if (process.env.NODE_ENV === "production") {
+  const weak = (v) => !v || v.length < 32 || /change_me|dev_/i.test(v);
+  const bad = ["JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "ENCRYPTION_KEY"].filter((k) => weak(process.env[k]));
+  if (!process.env.META_WHATSAPP_APP_SECRET) bad.push("META_WHATSAPP_APP_SECRET");
+  if (process.env.PLIVO_AUTH_ID && !process.env.VOICE_WEBHOOK_SECRET) bad.push("VOICE_WEBHOOK_SECRET");
+  if (bad.length) throw new Error("Unsafe or missing production env: " + bad.join(", "));
+}
 const tenantContext = require("../context/tenantContext");
 
 function clampInt(raw, fallback, min, max) {

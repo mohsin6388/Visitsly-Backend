@@ -21,6 +21,8 @@ const WebhookRoute = require("../../models/WebhookRoute");
  *   X-Visitsly-Timestamp : unix seconds, fresh on EVERY attempt
  *   X-Visitsly-Event-Id  : stable per event (dedupe key; same across retries)
  *   X-Visitsly-Signature : "sha256=" + HMAC_SHA256(secret, `${ts}.${eventId}.${body}`)
+ *   X-Internal-Timestamp / X-Internal-Event-Id / X-Internal-Signature
+ *                          (signature over `${ts}.${body}`; this is what BulkAutopilot checks)
  *
  * The secret only lives in the server environment. It is never logged, never
  * put in a response, and the payload (customer phone numbers / message text)
@@ -89,6 +91,17 @@ function sign(secret, timestamp, eventId, body) {
     crypto
       .createHmac("sha256", secret)
       .update(`${timestamp}.${eventId}.${body}`)
+      .digest("hex")
+  );
+}
+
+/** Signature format expected by BulkAutopilot's internal webhook. */
+function signInternal(secret, timestamp, body) {
+  return (
+    "sha256=" +
+    crypto
+      .createHmac("sha256", secret)
+      .update(`${timestamp}.${body}`)
       .digest("hex")
   );
 }
@@ -169,6 +182,11 @@ async function send(job) {
         "X-Visitsly-Event-Id": job.eventKey,
         "X-Visitsly-Timestamp": String(timestamp),
         "X-Visitsly-Delivery-Attempt": String(job.attempts || 1),
+        // Headers the BulkAutopilot receiver actually verifies
+        // (verifyInternalWebhook): HMAC over `${timestamp}.${body}`.
+        "X-Internal-Event-Id": job.eventKey,
+        "X-Internal-Timestamp": String(timestamp),
+        "X-Internal-Signature": signInternal(c.forwardSecret, timestamp, job.body),
         "X-Visitsly-Signature": sign(
           c.forwardSecret,
           timestamp,
@@ -399,5 +417,5 @@ module.exports = {
   stopForwardWorker,
   stats,
   // exported for tests
-  _internals: { send, sign, backoffMs, tick },
+  _internals: { send, sign, signInternal, backoffMs, tick },
 };

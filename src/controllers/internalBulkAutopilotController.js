@@ -48,7 +48,13 @@ const register = asyncHandler(async (req, res) => {
         : await ownership.visitslyOwnsWaba(it.externalId);
     if (owned) conflicts.push(it);
   }
-  if (conflicts.length) {
+  // A WABA can be shared by both products. If only the WABA belongs to Visitsly,
+  // the phone number can still be registered: phone_number_id routing is checked
+  // before WABA ownership, so its messages reach BulkAutopilot.
+  const phoneIsFree =
+    items.some((i) => i.kind === "phone_number_id") &&
+    !conflicts.some((c) => c.kind === "phone_number_id");
+  if (conflicts.length && !phoneIsFree) {
     logger.warn(
       "[internal] BulkAutopilot tried to register an asset owned by Visitsly",
       {
@@ -63,7 +69,8 @@ const register = asyncHandler(async (req, res) => {
     });
   }
 
-  for (const it of items) {
+  const allowed = items.filter((it) => !conflicts.includes(it));
+  for (const it of allowed) {
     try {
       await WebhookRoute.updateOne(
         { kind: it.kind, externalId: it.externalId },
@@ -76,9 +83,12 @@ const register = asyncHandler(async (req, res) => {
   }
   ownership.invalidate();
   logger.info("[internal] BulkAutopilot routes registered", {
-    routes: items.map((i) => `${i.kind}:${i.externalId}`),
+    routes: allowed.map((i) => `${i.kind}:${i.externalId}`),
   });
-  return res.json({ success: true, data: { registered: items } });
+  return res.json({
+    success: true,
+    data: { registered: allowed, skipped: conflicts },
+  });
 });
 
 /** POST /api/internal/bulkautopilot/routes/remove  { phoneNumberId?, wabaId? } */
